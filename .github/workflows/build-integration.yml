@@ -2162,8 +2162,11 @@ jobs:
               flexDirection: 'row',
               alignItems: 'center',
               paddingVertical: 6,
-              paddingLeft: 2,
-              paddingRight: 6,
+              paddingLeft: 10,
+              paddingRight: 2,
+            },
+            spacer: {
+              flex: 1,
             },
             searchBtn: {
               width: 34,
@@ -2382,9 +2385,6 @@ jobs:
 
             return (
               <View style={{ ...styles.container, backgroundColor: theme['c-content-background'] }}>
-                <TouchableOpacity style={styles.searchBtn} activeOpacity={0.6} onPress={onPressSearch}>
-                  <Icon name="search-2" color={theme['c-font']} size={20} />
-                </TouchableOpacity>
                 <TouchableOpacity
                   style={{ ...styles.dropBtn, borderColor: theme['c-350'] }}
                   activeOpacity={0.7}
@@ -2393,10 +2393,14 @@ jobs:
                   <Text size={16} color={theme['c-primary-font']} numberOfLines={1} style={styles.dropBtnText}>{displayName}</Text>
                   <Text size={11} color={theme['c-font']} style={styles.arrow}>▼</Text>
                 </TouchableOpacity>
+                <View style={styles.spacer} />
                 <ListMoreBtn
                   listInfo={{ id: activeListId, name: activeName } as LX.List.MyListInfo}
                   index={activeIndex > -1 ? activeIndex : 0}
                 />
+                <TouchableOpacity style={styles.searchBtn} activeOpacity={0.6} onPress={onPressSearch}>
+                  <Icon name="search-2" color={theme['c-font']} size={20} />
+                </TouchableOpacity>
                 <Modal
                   visible={visible}
                   transparent
@@ -2435,6 +2439,7 @@ jobs:
               </View>
             )
           })
+
           TSX_EOF
           cat > "src/screens/Home/Views/Mylist/MusicList/ListMusicSearch.tsx" <<'TSX_EOF'
           import { useRef, useImperativeHandle, forwardRef, useState, useEffect } from 'react'
@@ -2583,10 +2588,12 @@ jobs:
               flexShrink: 0,
             },
           })
+
+
           TSX_EOF
           cat > "src/screens/Home/Views/Mylist/MusicList/index.tsx" <<'TSX_EOF'
           import { useCallback, useRef, useState } from 'react'
-          import { Modal, TouchableOpacity, View, type LayoutChangeEvent } from 'react-native'
+          import { Modal, Pressable, TouchableOpacity, View, type LayoutChangeEvent } from 'react-native'
 
           import listState from '@/store/list/state'
           import ListMenu, { type ListMenuType, type Position, type SelectInfo } from './ListMenu'
@@ -2630,6 +2637,8 @@ jobs:
             const winSize = useWindowSize()
             const [keyword, setKeyword] = useState('')
             const [searchVisible, setSearchVisible] = useState(false)
+            // 搜索小窗结果区高度：小窗覆盖在当前歌单列表上方，最多占屏幕 36%
+            const panelHeight = Math.round(Math.min(winSize.height * 0.36, 360))
 
             const hancelMultiSelect = useCallback(() => {
               if (keyword.trim()) {
@@ -2667,8 +2676,8 @@ jobs:
             const handleSearch = useCallback((text: string) => {
               setKeyword(text)
               // 搜索范围固定为当前选中的歌单列表
-              listMusicSearchRef.current?.search(text.trim(), searchHeightRef.current || Math.round(winSize.height * 0.6))
-            }, [winSize.height])
+              listMusicSearchRef.current?.search(text.trim(), searchHeightRef.current || panelHeight)
+            }, [panelHeight])
             const handleOpenSearch = useCallback(() => {
               setSearchVisible(true)
             }, [])
@@ -2744,33 +2753,43 @@ jobs:
                 {searchVisible ? (
                   <Modal
                     visible
+                    transparent
                     animationType="fade"
                     onRequestClose={handleCloseSearch}
                     statusBarTranslucent
                   >
-                    <View style={{ ...styles.searchModal, backgroundColor: theme['c-content-background'], paddingTop: statusBarHeight }}>
-                      <View style={styles.searchBar}>
-                        <View style={{ ...styles.searchInputWrapper, backgroundColor: theme['c-primary-background'] }}>
-                          <Icon name="search-2" color={theme['c-font-label']} size={16} style={styles.searchIcon} />
-                          <Input
-                            ref={searchInputRef}
-                            autoFocus
-                            placeholder="搜索当前歌单里的歌曲"
-                            value={keyword}
-                            onChangeText={handleSearch}
-                            style={styles.searchInput}
-                            clearBtn
+                    <View style={styles.overlay}>
+                      <Pressable style={styles.mask} onPress={handleCloseSearch} />
+                      <View
+                        style={{
+                          ...styles.panel,
+                          marginTop: statusBarHeight + 56,
+                          backgroundColor: theme.isDark ? 'rgba(32,32,34,0.92)' : 'rgba(255,255,255,0.94)',
+                        }}
+                      >
+                        <View style={styles.searchBar}>
+                          <View style={{ ...styles.searchInputWrapper, backgroundColor: theme['c-primary-background'] }}>
+                            <Icon name="search-2" color={theme['c-font-label']} size={16} style={styles.searchIcon} />
+                            <Input
+                              ref={searchInputRef}
+                              autoFocus
+                              placeholder="搜索当前歌单里的歌曲"
+                              value={keyword}
+                              onChangeText={handleSearch}
+                              style={styles.searchInput}
+                              clearBtn
+                            />
+                          </View>
+                          <TouchableOpacity style={styles.cancelBtn} activeOpacity={0.6} onPress={handleCloseSearch}>
+                            <Text size={15} color={theme['c-primary-font']}>取消</Text>
+                          </TouchableOpacity>
+                        </View>
+                        <View style={{ height: keyword.trim() ? panelHeight : 0 }} onLayout={onSearchLayout}>
+                          <ListMusicSearch
+                            ref={listMusicSearchRef}
+                            onPlayMusic={handlePlayFromSearch}
                           />
                         </View>
-                        <TouchableOpacity style={styles.cancelBtn} activeOpacity={0.6} onPress={handleCloseSearch}>
-                          <Text size={15} color={theme['c-primary-font']}>取消</Text>
-                        </TouchableOpacity>
-                      </View>
-                      <View style={{ flex: 1 }} onLayout={onSearchLayout}>
-                        <ListMusicSearch
-                          ref={listMusicSearchRef}
-                          onPlayMusic={handlePlayFromSearch}
-                        />
                       </View>
                     </View>
                   </Modal>
@@ -2809,8 +2828,23 @@ jobs:
               flex: 1,
               flexDirection: 'column',
             },
-            searchModal: {
+            overlay: {
               flex: 1,
+            },
+            mask: {
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              backgroundColor: 'rgba(0,0,0,0.3)',
+            },
+            panel: {
+              marginHorizontal: 14,
+              borderRadius: 14,
+              overflow: 'hidden',
+              paddingBottom: 2,
+              elevation: 8,
             },
             searchBar: {
               height: 48,
@@ -2846,8 +2880,9 @@ jobs:
               justifyContent: 'center',
             },
           })
+
           TSX_EOF
-          echo "mylist search patched: search moved to header icon, result tap plays music"
+          echo "mylist search patched: search icon pinned to right wall, translucent search popup over current list"
       - name: Push integration branch
         continue-on-error: true
         run: |
