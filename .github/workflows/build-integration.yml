@@ -279,6 +279,526 @@ jobs:
           TSX_EOF
           echo 'search header patched to dropdown'
 
+      - name: Apply mylist UI patch
+        run: |
+          cat > "src/screens/Home/Views/Mylist/CreateMenuButton.tsx" <<'TSX_EOF'
+          import { useMemo, useRef } from 'react'
+          import { useTheme } from '@/store/theme/hook'
+          import Text from '@/components/common/Text'
+          import DorpDownMenu from '@/components/common/DorpDownMenu'
+          import { useI18n } from '@/lang'
+          import { createStyle } from '@/utils/tools'
+          import ListNameEdit, { type ListNameEditType } from './MyList/ListNameEdit'
+          import ListImportExport, { type ListImportExportType } from './MyList/ListImportExport'
+          import OpenListModal, { type ModalType as OpenListModalType } from '@/screens/Home/Views/SongList/HeaderBar/OpenList/Modal'
+          import { useActiveListId, useMyList } from '@/store/list/hook'
+          import listState from '@/store/list/state'
+          import { navigations } from '@/navigation'
+          import commonState from '@/store/common/state'
+          import { type Source } from '@/store/songlist/state'
+
+          export default () => {
+            const t = useI18n()
+            const theme = useTheme()
+            const listNameEditRef = useRef<ListNameEditType>(null)
+            const importExportRef = useRef<ListImportExportType>(null)
+            const openListModalRef = useRef<OpenListModalType>(null)
+            const activeListId = useActiveListId()
+            const allList = useMyList()
+            const sourceRef = useRef<Source>('kw')
+
+            const menus = useMemo(() => [
+              { action: 'create', label: t('list_create') },
+              { action: 'addLocal', label: t('list_select_local_file') },
+              { action: 'openList', label: '打开歌单' },
+            ], [t])
+
+            const handleOpenSonglist = (id: string) => {
+              navigations.pushSonglistDetailScreen(commonState.componentIds.home!, {
+                play_count: undefined,
+                id,
+                author: '',
+                name: '',
+                img: undefined,
+                desc: undefined,
+                source: sourceRef.current,
+              })
+            }
+
+            const handlePress = (item: { action: string }) => {
+              switch (item.action) {
+                case 'create':
+                  listNameEditRef.current?.showCreate(listState.userList.length)
+                  break
+                case 'addLocal': {
+                  const listInfo = allList.find(l => l.id === activeListId)
+                  if (!listInfo) return
+                  const index = allList.findIndex(l => l.id === activeListId)
+                  importExportRef.current?.selectFile(listInfo, index)
+                  break
+                }
+                case 'openList':
+                  openListModalRef.current?.show(sourceRef.current)
+                  break
+                default:
+                  break
+              }
+            }
+
+            return (
+              <>
+                <DorpDownMenu
+                  menus={menus}
+                  onPress={handlePress}
+                  height={52}
+                  center
+                  btnStyle={{ ...styles.button, backgroundColor: theme['c-primary-background-active'] }}
+                >
+                  <Text size={13} color={theme['c-primary-font-active']}>新建歌单 ▾</Text>
+                </DorpDownMenu>
+                <ListNameEdit ref={listNameEditRef} />
+                <ListImportExport ref={importExportRef} />
+                <OpenListModal
+                  ref={openListModalRef}
+                  onOpenId={handleOpenSonglist}
+                  onSourceChange={source => { sourceRef.current = source }}
+                />
+              </>
+            )
+          }
+
+          const styles = createStyle({
+            button: {
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              paddingLeft: 12,
+              paddingRight: 12,
+              borderRadius: 14,
+              height: 28,
+            },
+          })
+          TSX_EOF
+          cat > "src/screens/Home/Views/Mylist/MusicList/HorizontalListSelector.tsx" <<'TSX_EOF'
+          import { memo, useEffect, useMemo, useRef, useState } from 'react'
+          import { Modal, Pressable, ScrollView, TouchableOpacity, View } from 'react-native'
+          import { useTheme } from '@/store/theme/hook'
+          import { useMyList, useActiveListId } from '@/store/list/hook'
+          import { createStyle } from '@/utils/tools'
+          import { setActiveList } from '@/core/list'
+          import Text from '@/components/common/Text'
+          import { LIST_IDS } from '@/config/constant'
+          import { useSettingValue } from '@/store/setting/hook'
+          import { Icon } from '@/components/common/Icon'
+          import { type Position } from './ListMenu'
+          import ListNameEdit, { type ListNameEditType } from '../MyList/ListNameEdit'
+          import ListMusicSort, { type ListMusicSortType } from '../MyList/ListMusicSort'
+          import DuplicateMusic, { type DuplicateMusicType } from '../MyList/DuplicateMusic'
+          import ListImportExport, { type ListImportExportType } from '../MyList/ListImportExport'
+          import { handleRemove, handleSync } from '../MyList/listAction'
+          import { scaleSizeW } from '@/utils/pixelRatio'
+          import listState from '@/store/list/state'
+          import { useI18n } from '@/lang'
+          import musicSdk from '@/utils/musicSdk'
+          import Menu, { type Menus, type MenuType } from '@/components/common/Menu'
+
+          const menuItemWidth = scaleSizeW(110)
+
+          const styles = createStyle({
+            container: {
+              width: '100%',
+              flexDirection: 'row',
+              alignItems: 'center',
+              paddingVertical: 6,
+              paddingLeft: 10,
+              paddingRight: 6,
+            },
+            dropBtn: {
+              flexDirection: 'row',
+              alignItems: 'center',
+              paddingLeft: 14,
+              paddingRight: 12,
+              height: 34,
+              borderWidth: 1,
+              borderRadius: 17,
+              maxWidth: '82%',
+            },
+            dropBtnText: {
+              flexShrink: 1,
+            },
+            arrow: {
+              marginLeft: 6,
+            },
+            moreBtn: {
+              height: 34,
+              width: 34,
+              justifyContent: 'center',
+              alignItems: 'center',
+              marginLeft: 2,
+            },
+            modalRoot: {
+              flex: 1,
+              justifyContent: 'center',
+              paddingHorizontal: 16,
+            },
+            mask: {
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              backgroundColor: 'rgba(0,0,0,0.45)',
+            },
+            panel: {
+              borderRadius: 14,
+              overflow: 'hidden',
+              maxHeight: 460,
+            },
+            panelTitle: {
+              paddingLeft: 20,
+              paddingTop: 14,
+              paddingBottom: 4,
+              opacity: 0.6,
+            },
+            panelItem: {
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              height: 62,
+              paddingLeft: 20,
+              paddingRight: 18,
+            },
+            check: {
+              marginLeft: 12,
+            },
+          })
+
+          const ListMoreBtn = ({ listInfo, index }: { listInfo: LX.List.MyListInfo, index: number }) => {
+            const theme = useTheme()
+            const t = useI18n()
+            const moreButtonRef = useRef<TouchableOpacity>(null)
+            const menuRef = useRef<MenuType>(null)
+            const listNameEditRef = useRef<ListNameEditType>(null)
+            const listMusicSortRef = useRef<ListMusicSortType>(null)
+            const duplicateMusicRef = useRef<DuplicateMusicType>(null)
+            const listImportExportRef = useRef<ListImportExportType>(null)
+            const [menus, setMenus] = useState<Menus>([])
+            const [visible, setVisible] = useState(false)
+            const selectInfoRef = useRef<{ listInfo: LX.List.MyListInfo, index: number }>({ listInfo: {} as LX.List.MyListInfo, index: 0 })
+
+            const handleSetMenu = (info: LX.List.MyListInfo) => {
+              let rename = false
+              let sync = false
+              let remove = false
+              const localFile = !listState.fetchingListStatus[info.id]
+              let userList: LX.List.UserListInfo
+              switch (info.id) {
+                case LIST_IDS.DEFAULT:
+                case LIST_IDS.LOVE:
+                case LIST_IDS.TEMP:
+                  break
+                default:
+                  userList = info as LX.List.UserListInfo
+                  rename = true
+                  remove = true
+                  sync = !!(userList.source && musicSdk[userList.source]?.songList)
+                  break
+              }
+
+              setMenus([
+                { action: 'rename', disabled: !rename, label: t('list_rename') },
+                { action: 'sort', label: t('list_sort') },
+                { action: 'duplicateMusic', label: t('lists__duplicate') },
+                { action: 'sync', disabled: !sync || !localFile, label: t('list_sync') },
+                { action: 'import', label: t('list_import') },
+                { action: 'export', label: t('list_export') },
+                { action: 'remove', disabled: !remove, label: t('list_remove') },
+              ])
+            }
+
+            const handleShowMenu = () => {
+              if (moreButtonRef.current?.measure) {
+                moreButtonRef.current.measure((fx, fy, width, height, px, py) => {
+                  const position: Position = { x: Math.ceil(px), y: Math.ceil(py), w: Math.ceil(width), h: Math.ceil(height) }
+                  selectInfoRef.current = { listInfo, index }
+                  handleSetMenu(listInfo)
+                  if (visible) menuRef.current?.show(position)
+                  else {
+                    setVisible(true)
+                    requestAnimationFrame(() => {
+                      menuRef.current?.show(position)
+                    })
+                  }
+                })
+              }
+            }
+
+            const handleMenuPress = ({ action }: typeof menus[number]) => {
+              const selectInfo = selectInfoRef.current
+              switch (action) {
+                case 'rename':
+                  listNameEditRef.current?.show(selectInfo.listInfo as LX.List.UserListInfo)
+                  break
+                case 'sort':
+                  listMusicSortRef.current?.show(selectInfo.listInfo)
+                  break
+                case 'duplicateMusic':
+                  duplicateMusicRef.current?.show(selectInfo.listInfo)
+                  break
+                case 'import':
+                  listImportExportRef.current?.import(selectInfo.listInfo, selectInfo.index)
+                  break
+                case 'export':
+                  listImportExportRef.current?.export(selectInfo.listInfo, selectInfo.index)
+                  break
+                case 'sync':
+                  handleSync(selectInfo.listInfo as LX.List.UserListInfo)
+                  break
+                case 'remove':
+                  handleRemove(selectInfo.listInfo as LX.List.UserListInfo)
+                  break
+                default:
+                  break
+              }
+            }
+
+            return (
+              <>
+                <TouchableOpacity style={styles.moreBtn} onPress={handleShowMenu} ref={moreButtonRef}>
+                  <Icon name="dots-vertical" color={theme['c-350']} size={18} />
+                </TouchableOpacity>
+                {visible ? (
+                  <Menu
+                    ref={menuRef}
+                    menus={menus}
+                    onPress={handleMenuPress}
+                    width={menuItemWidth}
+                  />
+                ) : null}
+                <ListNameEdit ref={listNameEditRef} />
+                <ListMusicSort ref={listMusicSortRef} />
+                <DuplicateMusic ref={duplicateMusicRef} />
+                <ListImportExport ref={listImportExportRef} />
+              </>
+            )
+          }
+
+          export default memo(() => {
+            const theme = useTheme()
+            const allList = useMyList()
+            const activeListId = useActiveListId()
+            const langId = useSettingValue('common.langId')
+            const [visible, setVisible] = useState(false)
+
+            useEffect(() => {
+              // 进入“我的列表”时默认选中第一个标签（试听列表）
+              setActiveList(LIST_IDS.DEFAULT)
+              const handleNavChange = (id: string) => {
+                if (id == 'nav_love') setActiveList(LIST_IDS.DEFAULT)
+              }
+              global.state_event.on('navActiveIdUpdated', handleNavChange)
+              return () => {
+                global.state_event.off('navActiveIdUpdated', handleNavChange)
+              }
+            }, [])
+
+            const tabs = useMemo(() => {
+              return allList.map(l => {
+                switch (l.id) {
+                  case LIST_IDS.TEMP:
+                    return { id: l.id, name: global.i18n.t('list_name_temp') }
+                  case LIST_IDS.DEFAULT:
+                    return { id: l.id, name: global.i18n.t('list_name_default') }
+                  case LIST_IDS.LOVE:
+                    return { id: l.id, name: global.i18n.t('list_name_love') }
+                  default:
+                    return { id: l.id, name: l.name }
+                }
+              })
+            }, [langId, allList])
+
+            const activeIndex = tabs.findIndex(tab => tab.id === activeListId)
+            const activeName = activeIndex > -1 ? tabs[activeIndex].name : ''
+
+            const handlePress = (id: string) => {
+              setActiveList(id)
+              setVisible(false)
+            }
+
+            return (
+              <View style={{ ...styles.container, backgroundColor: theme['c-content-background'] }}>
+                <TouchableOpacity
+                  style={{ ...styles.dropBtn, borderColor: theme['c-350'] }}
+                  activeOpacity={0.7}
+                  onPress={() => setVisible(true)}
+                >
+                  <Text size={16} color={theme['c-primary-font']} numberOfLines={1} style={styles.dropBtnText}>{activeName}</Text>
+                  <Text size={11} color={theme['c-font']} style={styles.arrow}>▼</Text>
+                </TouchableOpacity>
+                <ListMoreBtn
+                  listInfo={{ id: activeListId, name: activeName } as LX.List.MyListInfo}
+                  index={activeIndex > -1 ? activeIndex : 0}
+                />
+                <Modal
+                  visible={visible}
+                  transparent
+                  animationType="fade"
+                  onRequestClose={() => setVisible(false)}
+                >
+                  <View style={styles.modalRoot}>
+                    <Pressable style={styles.mask} onPress={() => setVisible(false)} />
+                    <View style={{ ...styles.panel, backgroundColor: theme['c-content-background'] }}>
+                      <Text size={11} color={theme['c-font']} style={styles.panelTitle}>选择列表</Text>
+                      <ScrollView>
+                        {tabs.map(tab => (
+                          <TouchableOpacity
+                            key={tab.id}
+                            style={styles.panelItem}
+                            activeOpacity={0.6}
+                            onPress={() => handlePress(tab.id)}
+                          >
+                            <Text
+                              size={17}
+                              color={tab.id === activeListId ? theme['c-primary-font'] : theme['c-font']}
+                              numberOfLines={1}
+                              style={{ flexShrink: 1, fontWeight: tab.id === activeListId ? '600' : '400' }}
+                            >
+                              {tab.name}
+                            </Text>
+                            {tab.id === activeListId ? (
+                              <Text size={15} color={theme['c-primary-font']} style={styles.check}>✓</Text>
+                            ) : null}
+                          </TouchableOpacity>
+                        ))}
+                      </ScrollView>
+                    </View>
+                  </View>
+                </Modal>
+              </View>
+            )
+          })
+          TSX_EOF
+          cat > "src/screens/Home/Vertical/Header.tsx" <<'TSX_EOF'
+          import { View, TouchableOpacity } from 'react-native'
+          import { useNavActiveId, useStatusbarHeight } from '@/store/common/hook'
+          import { useI18n } from '@/lang'
+          import { createStyle } from '@/utils/tools'
+          import Text from '@/components/common/Text'
+          import StatusBar from '@/components/common/StatusBar'
+          import { useSettingValue } from '@/store/setting/hook'
+          import { scaleSizeH } from '@/utils/pixelRatio'
+          import { HEADER_HEIGHT } from '@/config/constant'
+          import { type InitState as CommonState } from '@/store/common/state'
+          import SearchTypeSelector from '@/screens/Home/Views/Search/SearchTypeSelector'
+          import SonglistSortTab from '@/screens/Home/Views/SongList/HeaderBar/SortTab'
+          import CreateMenuButton from '@/screens/Home/Views/Mylist/CreateMenuButton'
+
+          const headerComponents: Partial<Record<CommonState['navActiveId'], React.ReactNode>> = {
+            nav_search: <SearchTypeSelector />,
+            nav_songlist: <SonglistSortTab onSortChange={(id) => { global.app_event.songlistSortChanged?.(id) }} />,
+            nav_love: <CreateMenuButton />,
+          }
+
+
+          // const LeftTitle = () => {
+          //   const id = useNavActiveId()
+          //   const t = useI18n()
+
+          //   return <Text style={styles.leftTitle} size={18}>{t(id)}</Text>
+          // }
+          const LeftHeader = () => {
+            const id = useNavActiveId()
+            const t = useI18n()
+            const statusBarHeight = useStatusbarHeight()
+
+            return (
+              <View style={{
+                ...styles.container,
+                height: scaleSizeH(HEADER_HEIGHT) + statusBarHeight,
+                paddingTop: statusBarHeight,
+              }}>
+                <View style={styles.left}>
+                  <Text style={styles.leftTitle} size={18}>{t(id)}</Text>
+                </View>
+                {headerComponents[id] ?? null}
+              </View>
+            )
+          }
+
+
+          // const RightTitle = () => {
+          //   const id = useNavActiveId()
+          //   const t = useI18n()
+
+          //   return <Text style={styles.rightTitle} size={18}>{t(id)}</Text>
+          // }
+          const RightHeader = () => {
+            const t = useI18n()
+            const id = useNavActiveId()
+            const statusBarHeight = useStatusbarHeight()
+
+            return (
+              <View style={{
+                ...styles.container,
+                height: scaleSizeH(HEADER_HEIGHT) + statusBarHeight,
+                paddingTop: statusBarHeight,
+              }}>
+                <View style={styles.left}>
+                  <Text style={styles.rightTitle} size={18}>{t(id)}</Text>
+                </View>
+                {headerComponents[id] ?? null}
+              </View>
+            )
+          }
+
+          const Header = () => {
+            const drawerLayoutPosition = useSettingValue('common.drawerLayoutPosition')
+
+            return (
+              <>
+                <StatusBar />
+                {
+                  drawerLayoutPosition == 'left'
+                    ? <LeftHeader />
+                    : <RightHeader />
+                }
+
+              </>
+            )
+          }
+
+
+          const styles = createStyle({
+            container: {
+              // width: '100%',
+              paddingRight: 5,
+              flexDirection: 'row',
+              justifyContent: 'center',
+              alignItems: 'center',
+              // backgroundColor: 'rgba(0,0,0,0.1)',
+              zIndex: 10,
+            },
+            left: {
+              flex: 1,
+              flexDirection: 'row',
+              paddingLeft: 15,
+              alignItems: 'center',
+              height: '100%',
+            },
+            leftTitle: {
+              paddingLeft: 0,
+              paddingRight: 16,
+            },
+            rightTitle: {
+              paddingLeft: 16,
+              paddingRight: 16,
+            },
+          })
+
+          export default Header
+          TSX_EOF
+          echo 'mylist ui patched'
+
       - name: Push integration branch
         continue-on-error: true
         run: |
@@ -291,14 +811,16 @@ jobs:
           node-version: '20'
 
       # #1165 的 package.json 冲突会把版本号覆盖回 1.9.0，这里强制锁定
+      # 每次运行版本号尾号自动 +1，保证每版可区分（1.9.5-integration.N）
       - name: Lock version
         run: |
           node -e "
           const fs = require('fs');
+          const run = Number(process.env.GITHUB_RUN_NUMBER || 1);
           const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
           console.log('before:', p.version, p.versionCode);
-          p.version = '1.9.5-integration.1';
-          p.versionCode = 82;
+          p.version = '1.9.5.' + run;
+          p.versionCode = 100 + run;
           fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
           console.log('after:', p.version, p.versionCode);
           "
@@ -331,18 +853,30 @@ jobs:
           npm ci --no-audit --no-fund || npm install --no-audit --no-fund
 
       # ---------- 3. 打包 ----------
+      # 固定签名：keystore 缓存复用，之后每版都能直接覆盖安装，不用卸载
+      - name: Restore keystore
+        uses: actions/cache@v4
+        with:
+          path: android/app/lxbuild.keystore
+          key: lx-integration-keystore-v1
+
       - name: Build release APK
         env:
           DISABLE_SVG: 1
         run: |
           cd android
           chmod +x gradlew
-          keytool -genkeypair -v \
-            -keystore app/lxbuild.keystore \
-            -alias lxbuild \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass lxbuild2026 -keypass lxbuild2026 \
-            -dname "CN=LX Integration Build, O=Local, C=CN"
+          if [ -f app/lxbuild.keystore ]; then
+            echo '复用缓存 keystore，签名与上一版一致，可直接覆盖安装'
+          else
+            echo '首次生成 keystore，后续构建会复用'
+            keytool -genkeypair -v \
+              -keystore app/lxbuild.keystore \
+              -alias lxbuild \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass lxbuild2026 -keypass lxbuild2026 \
+              -dname "CN=LX Integration Build, O=Local, C=CN"
+          fi
 
           GRADLE_ARGS="assembleRelease --no-daemon --stacktrace \
             -PMYAPP_UPLOAD_STORE_FILE=lxbuild.keystore \
