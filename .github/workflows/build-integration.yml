@@ -2124,6 +2124,730 @@ jobs:
           })
           TSX_EOF
           echo "mylist active list persist patched: keep last selected list, name truncated to 10 chars"
+      - name: Apply mylist search patch
+        run: |
+          set -e
+          mkdir -p "src/screens/Home/Views/Mylist/MusicList"
+          cat > "src/screens/Home/Views/Mylist/MusicList/HorizontalListSelector.tsx" <<'TSX_EOF'
+          import { memo, useEffect, useMemo, useRef, useState } from 'react'
+          import { Modal, Pressable, ScrollView, TouchableOpacity, View } from 'react-native'
+          import { useTheme } from '@/store/theme/hook'
+          import { useMyList, useActiveListId } from '@/store/list/hook'
+          import { createStyle } from '@/utils/tools'
+          import { setActiveList } from '@/core/list'
+          import { getListPrevSelectId } from '@/utils/data'
+          import Text from '@/components/common/Text'
+          import { LIST_IDS } from '@/config/constant'
+          import { useSettingValue } from '@/store/setting/hook'
+          import { Icon } from '@/components/common/Icon'
+          import { type Position } from './ListMenu'
+          import ListNameEdit, { type ListNameEditType } from '../MyList/ListNameEdit'
+          import ListMusicSort, { type ListMusicSortType } from '../MyList/ListMusicSort'
+          import DuplicateMusic, { type DuplicateMusicType } from '../MyList/DuplicateMusic'
+          import ListImportExport, { type ListImportExportType } from '../MyList/ListImportExport'
+          import { handleRemove, handleSync } from '../MyList/listAction'
+          import { scaleSizeW } from '@/utils/pixelRatio'
+          import listState from '@/store/list/state'
+          import { useI18n } from '@/lang'
+          import musicSdk from '@/utils/musicSdk'
+          import Menu, { type Menus, type MenuType } from '@/components/common/Menu'
+
+          const menuItemWidth = scaleSizeW(110)
+          // 列表名最多展示 10 个字
+          const MAX_NAME_LENGTH = 10
+
+          const styles = createStyle({
+            container: {
+              width: '100%',
+              flexDirection: 'row',
+              alignItems: 'center',
+              paddingVertical: 6,
+              paddingLeft: 2,
+              paddingRight: 6,
+            },
+            searchBtn: {
+              width: 34,
+              height: 34,
+              justifyContent: 'center',
+              alignItems: 'center',
+            },
+            dropBtn: {
+              flexDirection: 'row',
+              alignItems: 'center',
+              paddingLeft: 14,
+              paddingRight: 12,
+              height: 34,
+              borderWidth: 1,
+              borderRadius: 17,
+              maxWidth: '72%',
+            },
+            dropBtnText: {
+              flexShrink: 1,
+            },
+            arrow: {
+              marginLeft: 6,
+            },
+            moreBtn: {
+              height: 34,
+              width: 34,
+              justifyContent: 'center',
+              alignItems: 'center',
+              marginLeft: 2,
+            },
+            modalRoot: {
+              flex: 1,
+              justifyContent: 'center',
+              paddingHorizontal: 16,
+            },
+            mask: {
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              backgroundColor: 'rgba(0,0,0,0.45)',
+            },
+            panel: {
+              borderRadius: 14,
+              overflow: 'hidden',
+              maxHeight: 460,
+            },
+            panelTitle: {
+              paddingLeft: 20,
+              paddingTop: 14,
+              paddingBottom: 4,
+              opacity: 0.6,
+            },
+            panelItem: {
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              height: 62,
+              paddingLeft: 20,
+              paddingRight: 18,
+            },
+            check: {
+              marginLeft: 12,
+            },
+          })
+
+          const ListMoreBtn = ({ listInfo, index }: { listInfo: LX.List.MyListInfo, index: number }) => {
+            const theme = useTheme()
+            const t = useI18n()
+            const moreButtonRef = useRef<TouchableOpacity>(null)
+            const menuRef = useRef<MenuType>(null)
+            const listNameEditRef = useRef<ListNameEditType>(null)
+            const listMusicSortRef = useRef<ListMusicSortType>(null)
+            const duplicateMusicRef = useRef<DuplicateMusicType>(null)
+            const listImportExportRef = useRef<ListImportExportType>(null)
+            const [menus, setMenus] = useState<Menus>([])
+            const [visible, setVisible] = useState(false)
+            const selectInfoRef = useRef<{ listInfo: LX.List.MyListInfo, index: number }>({ listInfo: {} as LX.List.MyListInfo, index: 0 })
+
+            const handleSetMenu = (info: LX.List.MyListInfo) => {
+              let rename = false
+              let sync = false
+              let remove = false
+              const localFile = !listState.fetchingListStatus[info.id]
+              let userList: LX.List.UserListInfo
+              switch (info.id) {
+                case LIST_IDS.DEFAULT:
+                case LIST_IDS.LOVE:
+                case LIST_IDS.TEMP:
+                  break
+                default:
+                  userList = info as LX.List.UserListInfo
+                  rename = true
+                  remove = true
+                  sync = !!(userList.source && musicSdk[userList.source]?.songList)
+                  break
+              }
+
+              setMenus([
+                { action: 'rename', disabled: !rename, label: t('list_rename') },
+                { action: 'sort', label: t('list_sort') },
+                { action: 'duplicateMusic', label: t('lists__duplicate') },
+                { action: 'sync', disabled: !sync || !localFile, label: t('list_sync') },
+                { action: 'import', label: t('list_import') },
+                { action: 'export', label: t('list_export') },
+                { action: 'remove', disabled: !remove, label: t('list_remove') },
+              ])
+            }
+
+            const handleShowMenu = () => {
+              if (moreButtonRef.current?.measure) {
+                moreButtonRef.current.measure((fx, fy, width, height, px, py) => {
+                  const position: Position = { x: Math.ceil(px), y: Math.ceil(py), w: Math.ceil(width), h: Math.ceil(height) }
+                  selectInfoRef.current = { listInfo, index }
+                  handleSetMenu(listInfo)
+                  if (visible) menuRef.current?.show(position)
+                  else {
+                    setVisible(true)
+                    requestAnimationFrame(() => {
+                      menuRef.current?.show(position)
+                    })
+                  }
+                })
+              }
+            }
+
+            const handleMenuPress = ({ action }: typeof menus[number]) => {
+              const selectInfo = selectInfoRef.current
+              switch (action) {
+                case 'rename':
+                  listNameEditRef.current?.show(selectInfo.listInfo as LX.List.UserListInfo)
+                  break
+                case 'sort':
+                  listMusicSortRef.current?.show(selectInfo.listInfo)
+                  break
+                case 'duplicateMusic':
+                  duplicateMusicRef.current?.show(selectInfo.listInfo)
+                  break
+                case 'import':
+                  listImportExportRef.current?.import(selectInfo.listInfo, selectInfo.index)
+                  break
+                case 'export':
+                  listImportExportRef.current?.export(selectInfo.listInfo, selectInfo.index)
+                  break
+                case 'sync':
+                  handleSync(selectInfo.listInfo as LX.List.UserListInfo)
+                  break
+                case 'remove':
+                  handleRemove(selectInfo.listInfo as LX.List.UserListInfo)
+                  break
+                default:
+                  break
+              }
+            }
+
+            return (
+              <>
+                <TouchableOpacity style={styles.moreBtn} onPress={handleShowMenu} ref={moreButtonRef}>
+                  <Icon name="dots-vertical" color={theme['c-350']} size={18} />
+                </TouchableOpacity>
+                {visible ? (
+                  <Menu
+                    ref={menuRef}
+                    menus={menus}
+                    onPress={handleMenuPress}
+                    width={menuItemWidth}
+                  />
+                ) : null}
+                <ListNameEdit ref={listNameEditRef} />
+                <ListMusicSort ref={listMusicSortRef} />
+                <DuplicateMusic ref={duplicateMusicRef} />
+                <ListImportExport ref={listImportExportRef} />
+              </>
+            )
+          }
+
+          export default memo(({ onPressSearch }: { onPressSearch?: () => void }) => {
+            const theme = useTheme()
+            const allList = useMyList()
+            const activeListId = useActiveListId()
+            const langId = useSettingValue('common.langId')
+            const [visible, setVisible] = useState(false)
+
+            useEffect(() => {
+              // 恢复上次手动选中的列表，切换底部功能页或重新进入页面时不再重置为试听列表
+              void getListPrevSelectId().then((id) => {
+                setActiveList(id)
+              })
+            }, [])
+
+            const tabs = useMemo(() => {
+              return allList.map(l => {
+                switch (l.id) {
+                  case LIST_IDS.TEMP:
+                    return { id: l.id, name: global.i18n.t('list_name_temp') }
+                  case LIST_IDS.DEFAULT:
+                    return { id: l.id, name: global.i18n.t('list_name_default') }
+                  case LIST_IDS.LOVE:
+                    return { id: l.id, name: global.i18n.t('list_name_love') }
+                  default:
+                    return { id: l.id, name: l.name }
+                }
+              })
+            }, [langId, allList])
+
+            const activeIndex = tabs.findIndex(tab => tab.id === activeListId)
+            const activeName = activeIndex > -1 ? tabs[activeIndex].name : ''
+            // 顶部按钮上的列表名最多展示 10 个字，超出部分用省略号
+            const displayName = activeName.length > MAX_NAME_LENGTH ? `${activeName.slice(0, MAX_NAME_LENGTH)}…` : activeName
+
+            const handlePress = (id: string) => {
+              setActiveList(id)
+              setVisible(false)
+            }
+
+            return (
+              <View style={{ ...styles.container, backgroundColor: theme['c-content-background'] }}>
+                <TouchableOpacity style={styles.searchBtn} activeOpacity={0.6} onPress={onPressSearch}>
+                  <Icon name="search-2" color={theme['c-font']} size={20} />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={{ ...styles.dropBtn, borderColor: theme['c-350'] }}
+                  activeOpacity={0.7}
+                  onPress={() => setVisible(true)}
+                >
+                  <Text size={16} color={theme['c-primary-font']} numberOfLines={1} style={styles.dropBtnText}>{displayName}</Text>
+                  <Text size={11} color={theme['c-font']} style={styles.arrow}>▼</Text>
+                </TouchableOpacity>
+                <ListMoreBtn
+                  listInfo={{ id: activeListId, name: activeName } as LX.List.MyListInfo}
+                  index={activeIndex > -1 ? activeIndex : 0}
+                />
+                <Modal
+                  visible={visible}
+                  transparent
+                  animationType="fade"
+                  onRequestClose={() => setVisible(false)}
+                >
+                  <View style={styles.modalRoot}>
+                    <Pressable style={styles.mask} onPress={() => setVisible(false)} />
+                    <View style={{ ...styles.panel, backgroundColor: theme['c-content-background'] }}>
+                      <Text size={11} color={theme['c-font']} style={styles.panelTitle}>选择列表</Text>
+                      <ScrollView>
+                        {tabs.map(tab => (
+                          <TouchableOpacity
+                            key={tab.id}
+                            style={styles.panelItem}
+                            activeOpacity={0.6}
+                            onPress={() => handlePress(tab.id)}
+                          >
+                            <Text
+                              size={17}
+                              color={tab.id === activeListId ? theme['c-primary-font'] : theme['c-font']}
+                              numberOfLines={1}
+                              style={{ flexShrink: 1, fontWeight: tab.id === activeListId ? '600' : '400' }}
+                            >
+                              {tab.name}
+                            </Text>
+                            {tab.id === activeListId ? (
+                              <Text size={15} color={theme['c-primary-font']} style={styles.check}>✓</Text>
+                            ) : null}
+                          </TouchableOpacity>
+                        ))}
+                      </ScrollView>
+                    </View>
+                  </View>
+                </Modal>
+              </View>
+            )
+          })
+          TSX_EOF
+          cat > "src/screens/Home/Views/Mylist/MusicList/ListMusicSearch.tsx" <<'TSX_EOF'
+          import { useRef, useImperativeHandle, forwardRef, useState, useEffect } from 'react'
+          import SearchTipList, { type SearchTipListProps as _SearchTipListProps, type SearchTipListType } from '@/components/SearchTipList'
+          import { debounce } from '@/utils'
+          import { searchListMusic } from './listAction'
+          import Button from '@/components/common/Button'
+          import { createStyle } from '@/utils/tools'
+          import Text from '@/components/common/Text'
+          import { useTheme } from '@/store/theme/hook'
+          import { View } from 'react-native'
+          import { scaleSizeH } from '@/utils/pixelRatio'
+          import { getListMusics } from '@/core/list'
+          import listState from '@/store/list/state'
+
+          type SearchTipListProps = _SearchTipListProps<LX.Music.MusicInfo>
+          interface ListMusicSearchProps {
+            onPlayMusic: (info: LX.Music.MusicInfo) => void
+          }
+          export const ITEM_HEIGHT = scaleSizeH(46)
+
+          export interface ListMusicSearchType {
+            search: (keyword: string, height: number) => void
+            hide: () => void
+          }
+
+          export const debounceSearchList = debounce((text: string, list: LX.List.ListMusics, callback: (list: LX.List.ListMusics) => void) => {
+            // console.log(reslutList)
+            callback(searchListMusic(list, text))
+          }, 200)
+
+
+          export default forwardRef<ListMusicSearchType, ListMusicSearchProps>(({ onPlayMusic }, ref) => {
+            const searchTipListRef = useRef<SearchTipListType<LX.Music.MusicInfo>>(null)
+            const [visible, setVisible] = useState(false)
+            const currentListIdRef = useRef('')
+            const currentKeywordRef = useRef('')
+            const theme = useTheme()
+
+            const handleShowList = (keyword: string, height: number) => {
+              searchTipListRef.current?.setHeight(height)
+              currentKeywordRef.current = keyword
+              const id = currentListIdRef.current = listState.activeListId
+              if (keyword) {
+                void getListMusics(id).then(list => {
+                  debounceSearchList(keyword, list, (list) => {
+                    if (currentListIdRef.current != id) return
+                    searchTipListRef.current?.setList(list)
+                  })
+                })
+              } else {
+                searchTipListRef.current?.setList([])
+              }
+            }
+
+            useImperativeHandle(ref, () => ({
+              search(keyword, height) {
+                if (visible) handleShowList(keyword, height)
+                else {
+                  setVisible(true)
+                  requestAnimationFrame(() => {
+                    handleShowList(keyword, height)
+                  })
+                }
+              },
+              hide() {
+                currentKeywordRef.current = ''
+                currentListIdRef.current = ''
+                searchTipListRef.current?.setList([])
+              },
+            }))
+
+            useEffect(() => {
+              const updateList = (id: string) => {
+                currentListIdRef.current = id
+                if (!currentKeywordRef.current) return
+                void getListMusics(listState.activeListId).then(list => {
+                  debounceSearchList(currentKeywordRef.current, list, (list) => {
+                    if (currentListIdRef.current != id) return
+                    searchTipListRef.current?.setList(list)
+                  })
+                })
+              }
+              const handleChange = (ids: string[]) => {
+                if (!ids.includes(listState.activeListId)) return
+                updateList(listState.activeListId)
+              }
+
+              global.state_event.on('mylistToggled', updateList)
+              global.app_event.on('myListMusicUpdate', handleChange)
+
+              return () => {
+                global.state_event.off('mylistToggled', updateList)
+                global.app_event.off('myListMusicUpdate', handleChange)
+              }
+            }, [])
+
+            const renderItem = ({ item, index }: { item: LX.Music.MusicInfo, index: number }) => {
+              return (
+                <Button style={styles.item} onPress={() => { onPlayMusic(item) }} key={index}>
+                  <View style={styles.itemName}>
+                    <Text numberOfLines={1}>{item.name}</Text>
+                    <Text style={styles.subName} numberOfLines={1} size={12} color={theme['c-font-label']}>{item.singer} ({item.meta.albumName})</Text>
+                  </View>
+                  <Text style={styles.itemSource} size={12} color={theme['c-font-label']}>{item.source}</Text>
+                </Button>
+              )
+            }
+            const getkey: SearchTipListProps['keyExtractor'] = item => item.id
+            const getItemLayout: SearchTipListProps['getItemLayout'] = (data, index) => {
+              return { length: ITEM_HEIGHT, offset: ITEM_HEIGHT * index, index }
+            }
+
+            return (
+              visible
+                ? <SearchTipList
+                    ref={searchTipListRef}
+                    renderItem={renderItem}
+                    onPressBg={() => searchTipListRef.current?.setList([])}
+                    keyExtractor={getkey}
+                    getItemLayout={getItemLayout}
+                  />
+                : null
+            )
+          })
+
+
+          const styles = createStyle({
+            item: {
+              height: ITEM_HEIGHT,
+              flexDirection: 'row',
+              alignItems: 'center',
+              paddingLeft: 15,
+              paddingRight: 15,
+              // backgroundColor: 'rgba(0, 0, 0, 0.2)',
+            },
+            itemName: {
+              flexGrow: 1,
+              flexShrink: 1,
+            },
+            subName: {
+              marginTop: 2,
+            },
+            itemSource: {
+              flexGrow: 0,
+              flexShrink: 0,
+            },
+          })
+          TSX_EOF
+          cat > "src/screens/Home/Views/Mylist/MusicList/index.tsx" <<'TSX_EOF'
+          import { useCallback, useRef, useState } from 'react'
+          import { Modal, TouchableOpacity, View, type LayoutChangeEvent } from 'react-native'
+
+          import listState from '@/store/list/state'
+          import ListMenu, { type ListMenuType, type Position, type SelectInfo } from './ListMenu'
+          import { clearMusicUrl, handleDislikeMusic, handlePlay, handlePlayLater, handleRemove, handleShare, handleShowMusicSourceDetail, handleUpdateMusicInfo, handleUpdateMusicPosition } from './listAction'
+          import List, { type ListType } from './List'
+          import ListMusicAdd, { type MusicAddModalType as ListMusicAddType } from '@/components/MusicAddModal'
+          import ListMusicMultiAdd, { type MusicMultiAddModalType as ListAddMultiType } from '@/components/MusicMultiAddModal'
+          import { createStyle } from '@/utils/tools'
+          import HorizontalListSelector from './HorizontalListSelector'
+          import MultipleModeBar, { type SelectMode, type MultipleModeBarType } from './MultipleModeBar'
+          import ListMusicSearch, { type ListMusicSearchType } from './ListMusicSearch'
+          import MusicPositionModal, { type MusicPositionModalType } from './MusicPositionModal'
+          import MetadataEditModal, { type MetadataEditType, type MetadataEditProps } from '@/components/MetadataEditModal'
+          import MusicToggleModal, { type MusicToggleModalType } from './MusicToggleModal'
+          import { useTheme } from '@/store/theme/hook'
+          import Input, { type InputType } from '@/components/common/Input'
+          import { Icon } from '@/components/common/Icon'
+          import Text from '@/components/common/Text'
+          import { useStatusbarHeight } from '@/store/common/hook'
+          import { useWindowSize } from '@/utils/hooks'
+          import { getListMusics } from '@/core/list'
+
+
+          export default () => {
+            const listMusicSearchRef = useRef<ListMusicSearchType>(null)
+            const listRef = useRef<ListType>(null)
+            const multipleModeBarRef = useRef<MultipleModeBarType>(null)
+            const listMusicAddRef = useRef<ListMusicAddType>(null)
+            const listMusicMultiAddRef = useRef<ListAddMultiType>(null)
+            const musicPositionModalRef = useRef<MusicPositionModalType>(null)
+            const metadataEditTypeRef = useRef<MetadataEditType>(null)
+            const listMenuRef = useRef<ListMenuType>(null)
+            const musicToggleModalRef = useRef<MusicToggleModalType>(null)
+            const layoutHeightRef = useRef<number>(0)
+            const searchHeightRef = useRef<number>(0)
+            const isShowMultipleModeBar = useRef(false)
+            const selectedInfoRef = useRef<SelectInfo>()
+            const theme = useTheme()
+            const searchInputRef = useRef<InputType>(null)
+            const statusBarHeight = useStatusbarHeight()
+            const winSize = useWindowSize()
+            const [keyword, setKeyword] = useState('')
+            const [searchVisible, setSearchVisible] = useState(false)
+
+            const hancelMultiSelect = useCallback(() => {
+              if (keyword.trim()) {
+                multipleModeBarRef.current?.setVisibleBar(false)
+              }
+              isShowMultipleModeBar.current = true
+              multipleModeBarRef.current?.show()
+              listRef.current?.setIsMultiSelectMode(true)
+            }, [keyword])
+            const hancelExitSelect = useCallback(() => {
+              if (keyword.trim()) {
+                multipleModeBarRef.current?.setVisibleBar(true)
+              }
+              listRef.current?.exitSelectMode()
+              listRef.current?.setIsMultiSelectMode(false)
+              isShowMultipleModeBar.current = false
+            }, [keyword])
+            const hancelSwitchSelectMode = useCallback((mode: SelectMode) => {
+              multipleModeBarRef.current?.setSwitchMode(mode)
+              listRef.current?.setSelectMode(mode)
+            }, [])
+            const hancelScrollToTop = useCallback(() => {
+              listRef.current?.scrollToTop()
+            }, [])
+
+            const showMenu = useCallback((musicInfo: LX.Music.MusicInfo, index: number, position: Position) => {
+              listMenuRef.current?.show({
+                musicInfo,
+                index,
+                listId: listState.activeListId,
+                single: false,
+                selectedList: listRef.current!.getSelectedList(),
+              }, position)
+            }, [])
+            const handleSearch = useCallback((text: string) => {
+              setKeyword(text)
+              // 搜索范围固定为当前选中的歌单列表
+              listMusicSearchRef.current?.search(text.trim(), searchHeightRef.current || Math.round(winSize.height * 0.6))
+            }, [winSize.height])
+            const handleOpenSearch = useCallback(() => {
+              setSearchVisible(true)
+            }, [])
+            const handleCloseSearch = useCallback(() => {
+              listMusicSearchRef.current?.hide()
+              setKeyword('')
+              setSearchVisible(false)
+            }, [])
+            // 搜索结果的条目直接播放（点击即选中并播放该歌曲）
+            const handlePlayFromSearch = useCallback((info: LX.Music.MusicInfo) => {
+              const listId = listState.activeListId
+              void getListMusics(listId).then(list => {
+                const index = list.findIndex(m => m.id == info.id)
+                if (index < 0) return
+                listRef.current?.scrollToInfo(info)
+                handlePlay(listId, index)
+              })
+              listMusicSearchRef.current?.hide()
+              setKeyword('')
+              setSearchVisible(false)
+            }, [])
+            const onLayout = useCallback((e: LayoutChangeEvent) => {
+              layoutHeightRef.current = e.nativeEvent.layout.height
+            }, [])
+            const onSearchLayout = useCallback((e: LayoutChangeEvent) => {
+              searchHeightRef.current = e.nativeEvent.layout.height
+            }, [])
+
+            const handleAddMusic = useCallback((info: SelectInfo) => {
+              if (info.selectedList.length) {
+                listMusicMultiAddRef.current?.show({ selectedList: info.selectedList, listId: info.listId, isMove: false })
+              } else {
+                listMusicAddRef.current?.show({ musicInfo: info.musicInfo, listId: info.listId, isMove: false })
+              }
+            }, [])
+            const handleMoveMusic = useCallback((info: SelectInfo) => {
+              if (info.selectedList.length) {
+                listMusicMultiAddRef.current?.show({ selectedList: info.selectedList, listId: info.listId, isMove: true })
+              } else {
+                listMusicAddRef.current?.show({ musicInfo: info.musicInfo, listId: info.listId, isMove: true })
+              }
+            }, [])
+            const handleEditMetadata = useCallback((info: SelectInfo) => {
+              if (info.musicInfo.source != 'local') return
+              selectedInfoRef.current = info
+              metadataEditTypeRef.current?.show(info.musicInfo.meta.filePath)
+            }, [])
+            const handleUpdateMetadata = useCallback<MetadataEditProps['onUpdate']>((info) => {
+              if (!selectedInfoRef.current || selectedInfoRef.current.musicInfo.source != 'local') return
+              handleUpdateMusicInfo(selectedInfoRef.current.listId, selectedInfoRef.current.musicInfo, info)
+            }, [])
+
+
+            return (
+              <View style={styles.container}>
+                <View style={{ zIndex: 2 }}>
+                  <HorizontalListSelector onPressSearch={handleOpenSearch} />
+                  <MultipleModeBar
+                    ref={multipleModeBarRef}
+                    onSwitchMode={hancelSwitchSelectMode}
+                    onSelectAll={isAll => listRef.current?.selectAll(isAll)}
+                    onExitSelectMode={hancelExitSelect}
+                  />
+                </View>
+                <View style={{ flex: 1 }} onLayout={onLayout}>
+                  <List
+                    ref={listRef}
+                    onShowMenu={showMenu}
+                    onMuiltSelectMode={hancelMultiSelect}
+                    onSelectAll={isAll => multipleModeBarRef.current?.setIsSelectAll(isAll)}
+                  />
+                </View>
+                {searchVisible ? (
+                  <Modal
+                    visible
+                    animationType="fade"
+                    onRequestClose={handleCloseSearch}
+                    statusBarTranslucent
+                  >
+                    <View style={{ ...styles.searchModal, backgroundColor: theme['c-content-background'], paddingTop: statusBarHeight }}>
+                      <View style={styles.searchBar}>
+                        <View style={{ ...styles.searchInputWrapper, backgroundColor: theme['c-primary-background'] }}>
+                          <Icon name="search-2" color={theme['c-font-label']} size={16} style={styles.searchIcon} />
+                          <Input
+                            ref={searchInputRef}
+                            autoFocus
+                            placeholder="搜索当前歌单里的歌曲"
+                            value={keyword}
+                            onChangeText={handleSearch}
+                            style={styles.searchInput}
+                            clearBtn
+                          />
+                        </View>
+                        <TouchableOpacity style={styles.cancelBtn} activeOpacity={0.6} onPress={handleCloseSearch}>
+                          <Text size={15} color={theme['c-primary-font']}>取消</Text>
+                        </TouchableOpacity>
+                      </View>
+                      <View style={{ flex: 1 }} onLayout={onSearchLayout}>
+                        <ListMusicSearch
+                          ref={listMusicSearchRef}
+                          onPlayMusic={handlePlayFromSearch}
+                        />
+                      </View>
+                    </View>
+                  </Modal>
+                ) : null}
+                <ListMusicAdd ref={listMusicAddRef} onAdded={hancelExitSelect} />
+                <ListMusicMultiAdd ref={listMusicMultiAddRef} onAdded={hancelExitSelect} />
+                <MusicPositionModal ref={musicPositionModalRef}
+                  onUpdatePosition={(info, postion) => { handleUpdateMusicPosition(postion, info.listId, info.musicInfo, info.selectedList, hancelExitSelect) }} />
+                <ListMenu
+                  ref={listMenuRef}
+                  onPlay={info => { handlePlay(info.listId, info.index) }}
+                  onPlayLater={info => { hancelExitSelect(); handlePlayLater(info.listId, info.musicInfo, info.selectedList, hancelExitSelect) }}
+                  onRemove={info => { hancelExitSelect(); handleRemove(info.listId, info.musicInfo, info.selectedList, hancelExitSelect) }}
+                  onDislikeMusic={info => { void handleDislikeMusic(info.musicInfo) }}
+                  onCopyName={info => { handleShare(info.musicInfo) }}
+                  onMusicSourceDetail={info => { void handleShowMusicSourceDetail(info.musicInfo) }}
+                  onAdd={handleAddMusic}
+                  onMove={handleMoveMusic}
+                  onEditMetadata={handleEditMetadata}
+                  onChangePosition={info => musicPositionModalRef.current?.show(info)}
+                  onToggleSource={info => musicToggleModalRef.current?.show(info)}
+                  onRemoveCache={info => { void clearMusicUrl(info.musicInfo) }}
+                />
+                <MetadataEditModal
+                  ref={metadataEditTypeRef}
+                  onUpdate={handleUpdateMetadata}
+                />
+                <MusicToggleModal ref={musicToggleModalRef} />
+              </View>
+            )
+          }
+
+
+          const styles = createStyle({
+            container: {
+              flex: 1,
+              flexDirection: 'column',
+            },
+            searchModal: {
+              flex: 1,
+            },
+            searchBar: {
+              height: 48,
+              paddingHorizontal: 10,
+              flexDirection: 'row',
+              alignItems: 'center',
+            },
+            searchInput: {
+              borderRadius: 0,
+              height: '100%',
+              flexGrow: 1,
+              flexShrink: 1,
+            },
+            searchInputWrapper: {
+              flexDirection: 'row',
+              flexGrow: 1,
+              flexShrink: 1,
+              alignItems: 'center',
+              borderRadius: 20,
+              paddingLeft: 8,
+              paddingRight: 5,
+              height: 34,
+            },
+            searchIcon: {
+              flexGrow: 0,
+              flexShrink: 0,
+              marginRight: 2,
+            },
+            cancelBtn: {
+              paddingLeft: 12,
+              paddingRight: 4,
+              height: '100%',
+              justifyContent: 'center',
+            },
+          })
+          TSX_EOF
+          echo "mylist search patched: search moved to header icon, result tap plays music"
       - name: Push integration branch
         continue-on-error: true
         run: |
