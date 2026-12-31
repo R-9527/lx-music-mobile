@@ -1849,6 +1849,8 @@ jobs:
           import Menu, { type Menus, type MenuType } from '@/components/common/Menu'
 
           const menuItemWidth = scaleSizeW(110)
+          // 列表名最多展示 10 个字
+          const MAX_NAME_LENGTH = 10
 
           const styles = createStyle({
             container: {
@@ -2060,6 +2062,8 @@ jobs:
 
             const activeIndex = tabs.findIndex(tab => tab.id === activeListId)
             const activeName = activeIndex > -1 ? tabs[activeIndex].name : ''
+            // 顶部按钮上的列表名最多展示 10 个字，超出部分用省略号
+            const displayName = activeName.length > MAX_NAME_LENGTH ? `${activeName.slice(0, MAX_NAME_LENGTH)}…` : activeName
 
             const handlePress = (id: string) => {
               setActiveList(id)
@@ -2073,7 +2077,7 @@ jobs:
                   activeOpacity={0.7}
                   onPress={() => setVisible(true)}
                 >
-                  <Text size={16} color={theme['c-primary-font']} numberOfLines={1} style={styles.dropBtnText}>{activeName}</Text>
+                  <Text size={16} color={theme['c-primary-font']} numberOfLines={1} style={styles.dropBtnText}>{displayName}</Text>
                   <Text size={11} color={theme['c-font']} style={styles.arrow}>▼</Text>
                 </TouchableOpacity>
                 <ListMoreBtn
@@ -2119,7 +2123,7 @@ jobs:
             )
           })
           TSX_EOF
-          echo "mylist active list persist patched: keep last selected list"
+          echo "mylist active list persist patched: keep last selected list, name truncated to 10 chars"
       - name: Push integration branch
         continue-on-error: true
         run: |
