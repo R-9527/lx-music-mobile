@@ -1,0 +1,210 @@
+name: Build Integration APK
+
+# 在你自己 fork 出来的仓库里运行：
+# Actions -> Build Integration APK -> Run workflow
+on:
+  workflow_dispatch:
+    inputs:
+      pr_list:
+        description: 'PR 编号，逗号分隔，按合并顺序'
+        required: true
+        default: '1232,1242,1243,1136,1154,1135,1252,1244,1218,1074,1190,1205,1165'
+      force_union:
+        description: '非 JSON 冲突时保留双方内容(true) 还是放弃该 PR(false)'
+        required: true
+        default: 'true'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # ---------- 1. 按顺序合并 PR ----------
+      - name: Merge selected PRs
+        env:
+          PR_LIST: ${{ inputs.pr_list }}
+          FORCE_UNION: ${{ inputs.force_union }}
+        run: |
+          set -uo pipefail
+
+          cat > /tmp/resolve.py <<'PYEOF'
+          import subprocess, json, sys, os
+
+          def stage(n, path):
+              r = subprocess.run(['git', 'show', f':{n}:{path}'],
+                                 capture_output=True, text=True)
+              return r.stdout if r.returncode == 0 else None
+
+          def deep_merge(a, b):
+              if isinstance(a, dict) and isinstance(b, dict):
+                  out = dict(a)
+                  for k, v in b.items():
+                      out[k] = deep_merge(a[k], v) if k in a else v
+                  return out
+              if isinstance(a, list) and isinstance(b, list):
+                  merged = list(a)
+                  for item in b:
+                      if item not in merged:
+                          merged.append(item)
+                  return merged
+              return b
+
+          def union(text):
+              out, in_a, in_b = [], False, False
+              for line in text.splitlines(True):
+                  if line.startswith('<<<<<<<'):
+                      in_a = True
+                      continue
+                  if line.startswith('=======') and in_a:
+                      in_a = False
+                      in_b = True
+                      continue
+                  if line.startswith('>>>>>>>'):
+                      in_b = False
+                      continue
+                  out.append(line)
+              return ''.join(out)
+
+          conflicted = subprocess.run(
+              ['git', 'diff', '--name-only', '--diff-filter=U'],
+              capture_output=True, text=True).stdout.split()
+
+          for path in conflicted:
+              base, ours, theirs = stage(1, path), stage(2, path), stage(3, path)
+              handled = False
+              if path.endswith('.json'):
+                  try:
+                      merged = deep_merge(json.loads(ours or '{}'), json.loads(theirs or '{}'))
+                      with open(path, 'w', encoding='utf-8') as fh:
+                          json.dump(merged, fh, ensure_ascii=False, indent=2)
+                          fh.write('\n')
+                      print(f'[json-merge] {path}')
+                      handled = True
+                  except Exception as e:
+                      print(f'[json-fail] {path}: {e}')
+              if not handled:
+                  try:
+                      with open(path, 'r', encoding='utf-8') as fh:
+                          raw = fh.read()
+                      with open(path, 'w', encoding='utf-8') as fh:
+                          fh.write(union(raw))
+                      print(f'[union] {path}')
+                  except Exception as e:
+                      print(f'[union-fail] {path}: {e}')
+          PYEOF
+
+          git config user.email "integration@build.local"
+          git config user.name "Integration Build"
+          git remote add upstream https://github.com/lyswhut/lx-music-mobile.git 2>/dev/null \
+            || git remote set-url upstream https://github.com/lyswhut/lx-music-mobile.git
+          git fetch --no-tags upstream dev
+          git checkout -B integration FETCH_HEAD
+
+          REPORT=/tmp/report.md
+          printf '## 合并结果\n\n' > "$REPORT"
+
+          IFS=',' read -ra PRS <<< "$PR_LIST"
+          for n in "${PRS[@]}"; do
+            n="$(echo "$n" | tr -d '[:space:]')"
+            [ -z "$n" ] && continue
+            echo "::group::PR #$n"
+
+            if ! git fetch --no-tags upstream "pull/${n}/head:pr-${n}"; then
+              printf -- '- **#%s** 拉取失败，跳过\n' "$n" >> "$REPORT"
+              echo "::endgroup::"
+              continue
+            fi
+
+            if git merge --no-ff --no-edit "pr-${n}" -m "merge PR #${n}"; then
+              printf -- '- **#%s** 合并成功（无冲突）\n' "$n" >> "$REPORT"
+            else
+              CONFLICTED="$(git diff --name-only --diff-filter=U)"
+              COUNT="$(echo "$CONFLICTED" | grep -c . || true)"
+              if [ "$FORCE_UNION" = "true" ]; then
+                python3 /tmp/resolve.py
+                git add -A
+                git commit --no-edit >/dev/null || true
+                printf -- '- **#%s** 有 %s 个文件冲突，已自动解决（双方内容都保留）\n' "$n" "$COUNT" >> "$REPORT"
+                echo "$CONFLICTED" | sed 's/^/    - /' >> "$REPORT"
+              else
+                git merge --abort
+                printf -- '- **#%s** 冲突 %s 个文件，已跳过\n' "$n" "$COUNT" >> "$REPORT"
+              fi
+            fi
+            echo "::endgroup::"
+          done
+
+          echo '' >> "$REPORT"
+          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+          echo '### 已合入的提交' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          git log --oneline -30 >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      # ---------- 2. 构建环境 ----------
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'microsoft'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK components
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;35.0.0" "ndk;26.1.10909125"
+
+      - name: Install dependencies
+        run: |
+          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+
+      # ---------- 3. 打包 ----------
+      - name: Build release APK
+        env:
+          DISABLE_SVG: 1
+        run: |
+          set -e
+          cd android
+          chmod +x gradlew
+          keytool -genkeypair -v \
+            -keystore app/lxbuild.keystore \
+            -alias lxbuild \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass lxbuild2026 -keypass lxbuild2026 \
+            -dname "CN=LX Integration Build, O=Local, C=CN"
+          ./gradlew assembleRelease --no-daemon --stacktrace \
+            -PMYAPP_UPLOAD_STORE_FILE='lxbuild.keystore' \
+            -PMYAPP_UPLOAD_KEY_ALIAS='lxbuild' \
+            -PMYAPP_UPLOAD_STORE_PASSWORD='lxbuild2026' \
+            -PMYAPP_UPLOAD_KEY_PASSWORD='lxbuild2026'
+          ls -lh app/build/outputs/apk/release/
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: lx-music-integration-apk
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Summary
+        if: always()
+        run: |
+          echo '' >> "$GITHUB_STEP_SUMMARY"
+          echo 'APK 在本次运行页面底部的 Artifacts 区域，下载后解压即可安装。' >> "$GITHUB_STEP_SUMMARY"
