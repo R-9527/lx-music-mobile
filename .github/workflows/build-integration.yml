@@ -156,6 +156,19 @@ jobs:
         with:
           node-version: '20'
 
+      # #1165 的 package.json 冲突会把版本号覆盖回 1.9.0，这里强制锁定
+      - name: Lock version
+        run: |
+          node -e "
+          const fs = require('fs');
+          const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          console.log('before:', p.version, p.versionCode);
+          p.version = '1.9.5-integration.1';
+          p.versionCode = 82;
+          fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
+          console.log('after:', p.version, p.versionCode);
+          "
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
