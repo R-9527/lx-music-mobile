@@ -162,11 +162,20 @@ jobs:
           distribution: 'microsoft'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install SDK components
         run: |
+          set -x
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_HOME="$SDK"
+          export ANDROID_SDK_ROOT="$SDK"
+          for d in "$SDK"/cmdline-tools/*/bin; do
+            [ -d "$d" ] && echo "$d" >> "$GITHUB_PATH" && export PATH="$d:$PATH"
+          done
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          export PATH="$SDK/platform-tools:$PATH"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          which sdkmanager || find "$SDK" -name sdkmanager -type f | head -5
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
           sdkmanager "platform-tools" "platforms;android-36" "build-tools;35.0.0" "ndk;26.1.10909125"
 
@@ -179,7 +188,6 @@ jobs:
         env:
           DISABLE_SVG: 1
         run: |
-          set -e
           cd android
           chmod +x gradlew
           keytool -genkeypair -v \
@@ -188,11 +196,21 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass lxbuild2026 -keypass lxbuild2026 \
             -dname "CN=LX Integration Build, O=Local, C=CN"
-          ./gradlew assembleRelease --no-daemon --stacktrace \
-            -PMYAPP_UPLOAD_STORE_FILE='lxbuild.keystore' \
-            -PMYAPP_UPLOAD_KEY_ALIAS='lxbuild' \
-            -PMYAPP_UPLOAD_STORE_PASSWORD='lxbuild2026' \
-            -PMYAPP_UPLOAD_KEY_PASSWORD='lxbuild2026'
+
+          GRADLE_ARGS="assembleRelease --no-daemon --stacktrace \
+            -PMYAPP_UPLOAD_STORE_FILE=lxbuild.keystore \
+            -PMYAPP_UPLOAD_KEY_ALIAS=lxbuild \
+            -PMYAPP_UPLOAD_STORE_PASSWORD=lxbuild2026 \
+            -PMYAPP_UPLOAD_KEY_PASSWORD=lxbuild2026"
+
+          if ./gradlew $GRADLE_ARGS; then
+            echo "build ok (proguard on)"
+          else
+            echo "::warning::首次构建失败，关闭 Proguard 后重试"
+            sed -i 's/enableProguardInReleaseBuilds = true/enableProguardInReleaseBuilds = false/' app/build.gradle
+            grep -n 'enableProguardInReleaseBuilds' app/build.gradle
+            ./gradlew $GRADLE_ARGS
+          fi
           ls -lh app/build/outputs/apk/release/
 
       - name: Upload APK
