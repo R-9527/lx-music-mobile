@@ -799,6 +799,501 @@ jobs:
           TSX_EOF
           echo 'mylist ui patched'
 
+      - name: Apply play detail UI patch
+        run: |
+          set -e
+          mkdir -p "src/screens/PlayDetail/Vertical"
+          cat > "src/screens/PlayDetail/Vertical/index.tsx" <<'TSX_EOF'
+          import { memo, useEffect, useMemo } from 'react'
+          import { View, AppState } from 'react-native'
+
+          import Header from './components/Header'
+          import Player from './Player'
+          import Lyric from './Lyric'
+          import MoreBtn from './Player/components/MoreBtn'
+          import Image from '@/components/common/Image'
+          import { screenkeepAwake, screenUnkeepAwake } from '@/utils/nativeModules/utils'
+          import commonState, { type InitState as CommonState } from '@/store/common/state'
+          import { createStyle } from '@/utils/tools'
+          import { NAV_SHEAR_NATIVE_IDS } from '@/config/constant'
+          import { usePlayerMusicInfo } from '@/store/player/hook'
+          import { useWindowSize } from '@/utils/hooks'
+
+          export default memo(({ componentId }: { componentId: string }) => {
+            const musicInfo = usePlayerMusicInfo()
+            const winSize = useWindowSize()
+
+            // 海报尺寸缩小到原来的一半左右，腾出的空间全部给歌词
+            const picSize = useMemo(() => {
+              const base = Math.min(winSize.width - 60, winSize.height * 0.42)
+              return Math.max(96, Math.round(base * 0.5))
+            }, [winSize.width, winSize.height])
+
+            useEffect(() => {
+              screenkeepAwake()
+
+              let appstateListener = AppState.addEventListener('change', (state) => {
+                switch (state) {
+                  case 'active':
+                    if (!commonState.componentIds.comment) screenkeepAwake()
+                    break
+                  case 'background':
+                    screenUnkeepAwake()
+                    break
+                }
+              })
+
+              const handleComponentIdsChange = (ids: CommonState['componentIds']) => {
+                if (ids.comment) screenUnkeepAwake()
+                else if (AppState.currentState == 'active') screenkeepAwake()
+              }
+
+              global.state_event.on('componentIdsUpdated', handleComponentIdsChange)
+
+              return () => {
+                global.state_event.off('componentIdsUpdated', handleComponentIdsChange)
+                appstateListener.remove()
+                screenUnkeepAwake()
+              }
+            }, [])
+
+            return (
+              <>
+                <Header />
+                <View style={styles.container}>
+                  <View style={styles.picContainer}>
+                    <Image
+                      url={musicInfo.pic}
+                      nativeID={NAV_SHEAR_NATIVE_IDS.playDetail_pic}
+                      style={{ width: picSize, height: picSize, borderRadius: 12 }}
+                    />
+                  </View>
+                  <View style={styles.lyricContainer}>
+                    <View style={styles.lyricContent}>
+                      <Lyric />
+                    </View>
+                    <MoreBtn />
+                  </View>
+                </View>
+                <Player />
+              </>
+            )
+          })
+
+          const styles = createStyle({
+            container: {
+              flex: 1,
+              flexDirection: 'column',
+              paddingHorizontal: 30,
+            },
+            picContainer: {
+              flexGrow: 0,
+              flexShrink: 0,
+              alignItems: 'center',
+              justifyContent: 'center',
+              paddingTop: 4,
+              paddingBottom: 8,
+            },
+            lyricContainer: {
+              flex: 1,
+              flexDirection: 'row',
+            },
+            lyricContent: {
+              flex: 1,
+            },
+          })
+          TSX_EOF
+          mkdir -p "src/screens/PlayDetail/Vertical/Player/components"
+          cat > "src/screens/PlayDetail/Vertical/Player/components/ControlBtn.tsx" <<'TSX_EOF'
+          import { TouchableOpacity, View } from 'react-native'
+          import { Icon } from '@/components/common/Icon'
+          import { useTheme } from '@/store/theme/hook'
+          // import { useIsPlay } from '@/store/player/hook'
+          import { playNext, playPrev, togglePlay } from '@/core/player/player'
+          import { useIsPlay } from '@/store/player/hook'
+          import { createStyle } from '@/utils/tools'
+          import { useWindowSize } from '@/utils/hooks'
+          import { BTN_WIDTH } from './MoreBtn/Btn'
+          import { useMemo } from 'react'
+
+          const PrevBtn = ({ size }: { size: number }) => {
+            const theme = useTheme()
+            const handlePlayPrev = () => {
+              void playPrev()
+            }
+            return (
+              <TouchableOpacity style={{ ...styles.cotrolBtn, width: size, height: size }} activeOpacity={0.5} onPress={handlePlayPrev}>
+                <Icon name='prevMusic' color={theme['c-button-font']} rawSize={size * 0.7} />
+              </TouchableOpacity>
+            )
+          }
+          const NextBtn = ({ size }: { size: number }) => {
+            const theme = useTheme()
+            const handlePlayNext = () => {
+              void playNext()
+            }
+            return (
+              <TouchableOpacity style={{ ...styles.cotrolBtn, width: size, height: size }} activeOpacity={0.5} onPress={handlePlayNext}>
+                <Icon name='nextMusic' color={theme['c-button-font']} rawSize={size * 0.7} />
+              </TouchableOpacity>
+            )
+          }
+
+          const TogglePlayBtn = ({ size }: { size: number }) => {
+            const theme = useTheme()
+            const isPlay = useIsPlay()
+            return (
+              <TouchableOpacity style={{ ...styles.cotrolBtn, width: size, height: size }} activeOpacity={0.5} onPress={togglePlay}>
+                <Icon name={isPlay ? 'pause' : 'play'} color={theme['c-button-font']} rawSize={size * 0.7} />
+              </TouchableOpacity>
+            )
+          }
+
+          // 三个主控按钮整体放大，避免手指点按靠边时触发系统底部手势导航
+          const MAX_SIZE = BTN_WIDTH * 2.2
+          const MIN_SIZE = BTN_WIDTH * 1.5
+
+          export default () => {
+            const winSize = useWindowSize()
+            const maxHeight = Math.max(winSize.height * 0.16, MIN_SIZE)
+            const containerStyle = useMemo(() => {
+              return {
+                ...styles.conatiner,
+                maxHeight,
+              }
+            }, [maxHeight])
+            const size = Math.min(Math.max(winSize.width * 0.3 * global.lx.fontSize * 0.4, MIN_SIZE), MAX_SIZE, maxHeight)
+
+            return (
+              <View style={containerStyle}>
+                <PrevBtn size={size} />
+                <TogglePlayBtn size={size}/>
+                <NextBtn size={size} />
+              </View>
+            )
+          }
+
+
+          const styles = createStyle({
+            conatiner: {
+              flexDirection: 'row',
+              justifyContent: 'space-evenly',
+              alignItems: 'center',
+              paddingHorizontal: '2%',
+              paddingVertical: 4,
+              // backgroundColor: 'rgba(0, 0, 0, .1)',
+            },
+            cotrolBtn: {
+              justifyContent: 'center',
+              alignItems: 'center',
+
+              // backgroundColor: '#ccc',
+              shadowOpacity: 1,
+              textShadowRadius: 1,
+            },
+          })
+          TSX_EOF
+          mkdir -p "src/screens/PlayDetail/Vertical/Player"
+          cat > "src/screens/PlayDetail/Vertical/Player/index.tsx" <<'TSX_EOF'
+          import { memo } from 'react'
+          import { View } from 'react-native'
+
+          // import Title from './components/Title'
+          import PlayInfo from './components/PlayInfo'
+          import ControlBtn from './components/ControlBtn'
+          import { createStyle } from '@/utils/tools'
+          import { NAV_SHEAR_NATIVE_IDS } from '@/config/constant'
+
+
+          export default memo(() => {
+            return (
+              <View style={styles.container} nativeID={NAV_SHEAR_NATIVE_IDS.playDetail_player}>
+                <PlayInfo />
+                <ControlBtn />
+              </View>
+            )
+          })
+
+          const styles = createStyle({
+            container: {
+              flex: 0,
+              width: '100%',
+              // paddingTop: progressContentPadding,
+              // marginTop: -progressContentPadding,
+              // backgroundColor: 'rgba(0, 0, 0, .1)',
+              paddingHorizontal: 15,
+              // 底部留出安全间距，避免点按控制按钮时误触系统手势导航
+              paddingBottom: 16,
+              paddingTop: 4,
+              // backgroundColor: AppColors.primary,
+              // backgroundColor: 'red',
+              flexDirection: 'column',
+            },
+            status: {
+              marginTop: 10,
+              flexDirection: 'column',
+              flex: 0,
+              paddingLeft: 5,
+              justifyContent: 'space-evenly',
+              // backgroundColor: 'rgba(0, 0, 0, .1)',
+            },
+          })
+          TSX_EOF
+          mkdir -p "src/components/player"
+          cat > "src/components/player/ProgressBar.tsx" <<'TSX_EOF'
+          import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+          import { View, PanResponder } from 'react-native'
+          import { createStyle } from '@/utils/tools'
+          import { useTheme } from '@/store/theme/hook'
+          import { scaleSizeW, scaleSizeH } from '@/utils/pixelRatio'
+          import { useDrag } from '@/utils/hooks'
+          import { Icon } from '@/components/common/Icon'
+          // import { AppColors } from '@/theme'
+
+
+          const DefaultBar = memo(() => {
+            const theme = useTheme()
+
+            return <View style={{ ...styles.progressBar, backgroundColor: theme['c-primary-light-300-alpha-800'], position: 'absolute', width: '100%', left: 0, top: 0 }}></View>
+          })
+
+          const BufferedBar = memo(({ progress }: { progress: number }) => {
+            // console.log(bufferedProgress)
+            const theme = useTheme()
+            return <View style={{ ...styles.progressBar, backgroundColor: theme['c-primary-light-400-alpha-700'], position: 'absolute', width: `${progress * 100}%`, left: 0, top: 0 }}></View>
+          })
+
+
+          const PreassBar = memo(({ onDragState, setDragProgress, onSetProgress }: {
+            onDragState: (drag: boolean) => void
+            setDragProgress: (progress: number) => void
+            onSetProgress: (progress: number) => void
+          }) => {
+            const {
+              onLayout,
+              onDragStart,
+              onDragEnd,
+              onDrag,
+            } = useDrag(onSetProgress, onDragState, setDragProgress)
+            // const handlePress = useCallback((event: GestureResponderEvent) => {
+            //   onPress(event.nativeEvent.locationX)
+            // }, [onPress])
+
+            const panResponder = useRef(
+              PanResponder.create({
+                onStartShouldSetPanResponderCapture: (evt, gestureState) => true,
+                onMoveShouldSetPanResponderCapture: (evt, gestureState) => true,
+
+                // onMoveShouldSetPanResponder: () => true,
+                onPanResponderMove: (evt, gestureState) => {
+                  onDrag(gestureState.dx)
+                },
+                onPanResponderGrant: (evt, gestureState) => {
+                  // console.log(evt.nativeEvent.locationX, gestureState)
+                  onDragStart(gestureState.dx, evt.nativeEvent.locationX)
+                },
+                onPanResponderRelease: () => {
+                  onDragEnd()
+                },
+                // onPanResponderTerminate: (evt, gestureState) => {
+                //   onDragEnd()
+                // },
+              }),
+            ).current
+
+            return <View onLayout={onLayout} style={styles.pressBar} {...panResponder.panHandlers} />
+          })
+
+
+          const Progress = ({ progress, duration, buffered }: {
+            progress: number
+            duration: number
+            buffered: number
+          }) => {
+            // const { progress: bufferProgress } = usePlayTimeBuffer()
+            const theme = useTheme()
+            const [draging, setDraging] = useState(false)
+            const [dragProgress, setDragProgress] = useState(0)
+            // console.log(progress)
+            const progressStr: `${number}%` = `${progress * 100}%`
+
+            const progressDotStyle = useMemo(() => {
+              return {
+                width: progressDotSize,
+                position: 'absolute',
+                right: -progressDotSize / 2,
+                top: -(progressDotSize - progressHeightSize) / 2,
+              } as const
+            }, [])
+
+            const durationRef = useRef(duration)
+            useEffect(() => {
+              durationRef.current = duration
+            }, [duration])
+            const onSetProgress = useCallback((progress: number) => {
+              global.app_event.setProgress(progress * durationRef.current)
+            }, [])
+
+            return (
+              <View style={styles.progress}>
+                <View>
+                  <DefaultBar />
+                  <BufferedBar progress={buffered} />
+                  {
+                    draging
+                      ? (
+                          <>
+                            <View style={{ ...styles.progressBar, backgroundColor: theme['c-primary-light-100-alpha-700'], width: progressStr, position: 'absolute', left: 0, top: 0 }} />
+                            <View style={{ ...styles.progressBar, backgroundColor: theme['c-primary-light-100-alpha-600'], width: `${dragProgress * 100}%`, position: 'absolute', left: 0, top: 0 }}>
+                              <Icon name="full_stop" color={theme['c-primary-light-100']} rawSize={progressDotSize} style={progressDotStyle} />
+                            </View>
+                          </>
+                        ) : (
+                          <View style={{ ...styles.progressBar, backgroundColor: theme['c-primary-light-100-alpha-400'], width: progressStr, position: 'absolute', left: 0, top: 0 }}>
+                            <Icon name="full_stop" color={theme['c-primary-light-100']} rawSize={progressDotSize} style={progressDotStyle} />
+                          </View>
+                        )
+                  }
+
+                </View>
+                <PreassBar onDragState={setDraging} setDragProgress={setDragProgress} onSetProgress={onSetProgress} />
+                {/* <View style={{ ...styles.progressBar, height: '100%', width: progressStr }}><Pressable style={styles.progressDot}></Pressable></View> */}
+              </View>
+            )
+          }
+
+
+          // 触摸热区与进度条线宽整体加大，避免拖进度时误触系统底部手势导航
+          const progressContentPadding = 10
+          const progressHeight = 5
+          const progressContentHeight = progressContentPadding * 2 + progressHeight
+          const progressHeightSize = scaleSizeH(progressHeight)
+          let progressDotSize = scaleSizeW(progressContentHeight * 0.8)
+          const styles = createStyle({
+            progress: {
+              width: '100%',
+              height: progressContentHeight,
+              // backgroundColor: 'rgba(0,0,0,0.5)',
+              paddingTop: progressContentPadding,
+              paddingBottom: progressContentPadding,
+              zIndex: 1,
+            },
+            progressBar: {
+              height: progressHeight,
+              borderRadius: 4,
+            },
+            pressBar: {
+              position: 'absolute',
+              // backgroundColor: 'rgba(0,0,0,0.5)',
+              left: 0,
+              top: 0,
+              height: progressContentHeight,
+              paddingTop: progressContentPadding,
+              paddingBottom: progressContentPadding,
+              width: '100%',
+              zIndex: 6,
+            },
+          })
+
+          export default Progress
+          TSX_EOF
+          mkdir -p "src/components/player/PlayerBar/components"
+          cat > "src/components/player/PlayerBar/components/ControlBtn.tsx" <<'TSX_EOF'
+          import { TouchableOpacity } from 'react-native'
+          import { Icon } from '@/components/common/Icon'
+          import { useIsPlay } from '@/store/player/hook'
+          import { useTheme } from '@/store/theme/hook'
+          import { playNext, playPrev, togglePlay } from '@/core/player/player'
+          import { createStyle } from '@/utils/tools'
+          import { useHorizontalMode } from '@/utils/hooks'
+
+          const BTN_SIZE = 24
+          const handlePlayPrev = () => {
+            void playPrev()
+          }
+          const handlePlayNext = () => {
+            void playNext()
+          }
+
+          const PlayPrevBtn = () => {
+            const theme = useTheme()
+
+            return (
+              <TouchableOpacity style={styles.cotrolBtn} activeOpacity={0.5} onPress={handlePlayPrev}>
+                <Icon name='prevMusic' color={theme['c-button-font']} size={BTN_SIZE} />
+              </TouchableOpacity>
+            )
+          }
+
+          const PlayNextBtn = () => {
+            const theme = useTheme()
+
+            return (
+              <TouchableOpacity style={styles.cotrolBtn} activeOpacity={0.5} onPress={handlePlayNext}>
+                <Icon name='nextMusic' color={theme['c-button-font']} size={BTN_SIZE} />
+              </TouchableOpacity>
+            )
+          }
+
+          const TogglePlayBtn = () => {
+            const isPlay = useIsPlay()
+            const theme = useTheme()
+
+            return (
+              <TouchableOpacity style={styles.cotrolBtn} activeOpacity={0.5} onPress={togglePlay}>
+                <Icon name={isPlay ? 'pause' : 'play'} color={theme['c-button-font']} size={BTN_SIZE} />
+              </TouchableOpacity>
+            )
+          }
+
+          export default () => {
+            const isHorizontalMode = useHorizontalMode()
+            return (
+              <>
+                {/* <TouchableOpacity activeOpacity={0.5} onPress={toggleNextPlayMode}>
+                  <Text style={{ ...styles.cotrolBtn }}>
+                    <Icon name={playModeIcon} style={{ color: theme.secondary10 }} size={18} />
+                  </Text>
+                </TouchableOpacity>
+              */}
+                {/* {btnPrev} */}
+                { isHorizontalMode ? <PlayPrevBtn /> : null }
+                <TogglePlayBtn />
+                <PlayNextBtn />
+              </>
+            )
+          }
+
+
+          const styles = createStyle({
+            cotrolBtn: {
+              // 点击区域放大，降低误触系统底部手势导航的概率
+              width: 46,
+              height: 46,
+              justifyContent: 'center',
+              alignItems: 'center',
+
+              // backgroundColor: '#ccc',
+              shadowOpacity: 1,
+              textShadowRadius: 1,
+            },
+          })
+          TSX_EOF
+          python3 - <<'PY_EOF'
+          import io
+          p = 'src/screens/PlayDetail/Vertical/Lyric.tsx'
+          s = io.open(p, encoding='utf-8').read()
+          old = "paddingTop: '50%',"
+          new = "paddingTop: '35%',"
+          if old in s:
+              s = s.replace(old, new, 1)
+              io.open(p, 'w', encoding='utf-8').write(s)
+              print('lyric space -> 35%')
+          else:
+              print('lyric space pattern not found, skipped')
+          PY_EOF
+          echo 'play detail ui patched'
+
       - name: Push integration branch
         continue-on-error: true
         run: |
@@ -811,7 +1306,7 @@ jobs:
           node-version: '20'
 
       # #1165 的 package.json 冲突会把版本号覆盖回 1.9.0，这里强制锁定
-      # 每次运行版本号尾号自动 +1，保证每版可区分（1.9.5-integration.N）
+      # 每次运行版本号尾号自动 +1，保证每版可区分（1.9.5.N）
       - name: Lock version
         run: |
           node -e "
