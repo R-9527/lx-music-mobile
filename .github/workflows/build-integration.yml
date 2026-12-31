@@ -1294,6 +1294,532 @@ jobs:
           PY_EOF
           echo 'play detail ui patched'
 
+      - name: Apply nav merge patch
+        run: |
+          set -e
+          mkdir -p "src/screens/Home/Views/SongList" "src/screens/Home/Vertical" "src/screens/Home/Views/Setting/Vertical"
+          cat > "src/screens/Home/Views/SongList/TopTabSwitcher.tsx" <<'TSX_EOF'
+          import { memo } from 'react'
+          import { TouchableOpacity, View } from 'react-native'
+
+          import { BorderWidths } from '@/theme'
+          import { createStyle } from '@/utils/tools'
+          import { useTheme } from '@/store/theme/hook'
+          import Text from '@/components/common/Text'
+          import { useI18n } from '@/lang'
+
+          type IdType = 'nav_songlist' | 'nav_top'
+
+          export default memo(({ activeId, onChange }: {
+            activeId: IdType
+            onChange: (id: IdType) => void
+          }) => {
+            const theme = useTheme()
+            const t = useI18n()
+
+            const items: Array<{ id: IdType, label: string }> = [
+              { id: 'nav_songlist', label: t('nav_songlist') },
+              { id: 'nav_top', label: t('nav_top') },
+            ]
+
+            return (
+              <View style={styles.container}>
+                {items.map(item => {
+                  const active = activeId == item.id
+                  return (
+                    <TouchableOpacity
+                      key={item.id}
+                      style={styles.button}
+                      activeOpacity={0.7}
+                      onPress={() => { onChange(item.id) }}
+                    >
+                      <Text
+                        size={16}
+                        style={{
+                          ...styles.buttonText,
+                          borderBottomColor: active ? theme['c-primary-background-active'] : 'transparent',
+                        }}
+                        color={active ? theme['c-primary-font-active'] : theme['c-font']}
+                      >{item.label}</Text>
+                    </TouchableOpacity>
+                  )
+                })}
+              </View>
+            )
+          })
+
+          const styles = createStyle({
+            container: {
+              flexDirection: 'row',
+              alignItems: 'center',
+              height: 40,
+              paddingLeft: 15,
+              paddingRight: 15,
+            },
+            button: {
+              justifyContent: 'center',
+              marginRight: 18,
+            },
+            buttonText: {
+              paddingTop: 5,
+              paddingBottom: 5,
+              borderBottomWidth: BorderWidths.normal3,
+            },
+          })
+          TSX_EOF
+          cat > "src/screens/Home/Views/SongList/index.tsx" <<'TSX_EOF'
+          import { useEffect, useRef } from 'react'
+          import { View } from 'react-native'
+          import settingState from '@/store/setting/state'
+          import Content from './Content'
+          import TagList from './TagList'
+          import TopTabSwitcher from './TopTabSwitcher'
+          import { useTheme } from '@/store/theme/hook'
+          import DrawerLayoutFixed, { type DrawerLayoutFixedType } from '@/components/common/DrawerLayoutFixed'
+          import { COMPONENT_IDS } from '@/config/constant'
+          import { scaleSizeW } from '@/utils/pixelRatio'
+          import type { InitState as CommonState } from '@/store/common/state'
+          import { useNavActiveId } from '@/store/common/hook'
+          import { setNavActiveId } from '@/core/common'
+          import Leaderboard from '../Leaderboard'
+          import { createStyle } from '@/utils/tools'
+
+          const MAX_WIDTH = scaleSizeW(560)
+
+          export default () => {
+            const drawer = useRef<DrawerLayoutFixedType>(null)
+            const theme = useTheme()
+            const navActiveId = useNavActiveId()
+            const isTop = navActiveId == 'nav_top'
+
+            useEffect(() => {
+              const handleFixDrawer = (id: CommonState['navActiveId']) => {
+                if (id == 'nav_songlist') drawer.current?.fixWidth()
+              }
+              const handleShow = () => {
+                requestAnimationFrame(() => {
+                  drawer.current?.openDrawer()
+                })
+              }
+              const handleHide = () => {
+                drawer.current?.closeDrawer()
+              }
+
+              global.state_event.on('navActiveIdUpdated', handleFixDrawer)
+              global.app_event.on('showSonglistTagList', handleShow)
+              global.app_event.on('hideSonglistTagList', handleHide)
+
+              return () => {
+                global.state_event.off('navActiveIdUpdated', handleFixDrawer)
+                global.app_event.off('showSonglistTagList', handleShow)
+                global.app_event.off('hideSonglistTagList', handleHide)
+              }
+            }, [])
+
+            const navigationView = () => <TagList />
+
+            const handleTabChange = (id: 'nav_songlist' | 'nav_top') => {
+              if (id == navActiveId) return
+              setNavActiveId(id)
+            }
+
+            return (
+              <View style={styles.container}>
+                <TopTabSwitcher activeId={isTop ? 'nav_top' : 'nav_songlist'} onChange={handleTabChange} />
+                {
+                  isTop
+                    ? <Leaderboard />
+                    : <DrawerLayoutFixed
+                      ref={drawer}
+                      visibleNavNames={[COMPONENT_IDS.home]}
+                      widthPercentage={0.8}
+                      widthPercentageMax={MAX_WIDTH}
+                      drawerPosition={settingState.setting['common.drawerLayoutPosition']}
+                      renderNavigationView={navigationView}
+                      drawerBackgroundColor={theme['c-content-background']}
+                      style={{ elevation: 1 }}
+                    >
+                      <Content />
+                    </DrawerLayoutFixed>
+                }
+              </View>
+            )
+          }
+
+          const styles = createStyle({
+            container: {
+              flex: 1,
+            },
+          })
+          TSX_EOF
+          cat > "src/screens/Home/Vertical/BottomNav.tsx" <<'TSX_EOF'
+          import { memo } from 'react'
+          import { TouchableOpacity, View } from 'react-native'
+          import { useNavActiveId } from '@/store/common/hook'
+          import { useTheme } from '@/store/theme/hook'
+          import { Icon } from '@/components/common/Icon'
+          import Text from '@/components/common/Text'
+          import { createStyle } from '@/utils/tools'
+          import { NAV_MENUS } from '@/config/constant'
+          import { BorderWidths } from '@/theme'
+          import { setNavActiveId } from '@/core/common'
+          import { useI18n } from '@/lang'
+          import type { InitState } from '@/store/common/state'
+
+          type IdType = InitState['navActiveId']
+
+          // 排行榜已并入歌单页，底部导航不再单独显示
+          const BOTTOM_MENUS = NAV_MENUS.filter(menu => menu.id != 'nav_top')
+
+          const styles = createStyle({
+            container: {
+              width: '100%',
+              flexDirection: 'row',
+              height: 56,
+              borderTopLeftRadius: 6,
+              borderTopRightRadius: 6,
+              elevation: 10,
+            },
+            tabItem: {
+              flex: 1,
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              paddingVertical: 4,
+            },
+            iconWrap: {
+              alignItems: 'center',
+              marginBottom: 2,
+            },
+          })
+
+          const TabItem = ({ id, icon }: { id: IdType, icon: string }) => {
+            const t = useI18n()
+            const activeId = useNavActiveId()
+            const theme = useTheme()
+            // 歌单页内含排行榜，切到排行榜时歌单按钮保持选中
+            const isActive = activeId == id || (id == 'nav_songlist' && activeId == 'nav_top')
+            const iconColor = isActive ? theme['c-primary-font-active'] : theme['c-font-label']
+            const textColor = isActive ? theme['c-primary-font'] : theme['c-font']
+
+            return (
+              <TouchableOpacity style={styles.tabItem} onPress={() => setNavActiveId(id)}>
+                <View style={styles.iconWrap}>
+                  <Icon name={icon} size={24} color={iconColor} />
+                </View>
+                <Text size={12} color={textColor}>{t(id)}</Text>
+              </TouchableOpacity>
+            )
+          }
+
+          export default memo(() => {
+            const theme = useTheme()
+
+            return (
+              <View style={{
+                ...styles.container,
+                backgroundColor: theme['c-content-background'],
+              }}>
+                {BOTTOM_MENUS.map(menu => <TabItem key={menu.id} id={menu.id} icon={menu.icon} />)}
+              </View>
+            )
+          })
+          TSX_EOF
+          cat > "src/screens/Home/Vertical/Main.tsx" <<'TSX_EOF'
+          import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
+          import { View } from 'react-native'
+          import Search from '../Views/Search'
+          import SongList from '../Views/SongList'
+          import Mylist from '../Views/Mylist'
+          import Setting from '../Views/Setting'
+          import commonState, { type InitState as CommonState } from '@/store/common/state'
+          import { createStyle } from '@/utils/tools'
+          import PagerView, { type PageScrollStateChangedNativeEvent, type PagerViewOnPageSelectedEvent } from 'react-native-pager-view'
+          import { setNavActiveId } from '@/core/common'
+          import settingState from '@/store/setting/state'
+
+          const hideKeys = [
+            'list.isShowAlbumName',
+            'list.isShowInterval',
+            'theme.fontShadow',
+          ] as Readonly<Array<keyof LX.AppSetting>>
+
+          const SearchPage = () => {
+            const [visible, setVisible] = useState(commonState.navActiveId == 'nav_search')
+            const component = useMemo(() => <Search />, [])
+            useEffect(() => {
+              let currentId: CommonState['navActiveId'] = commonState.navActiveId
+              const handleNavIdUpdate = (id: CommonState['navActiveId']) => {
+                currentId = id
+                if (id == 'nav_search') {
+                  requestAnimationFrame(() => {
+                    setVisible(true)
+                  })
+                }
+              }
+              const handleHide = () => {
+                if (currentId != 'nav_setting') return
+                setVisible(false)
+              }
+              const handleConfigUpdated = (keys: Array<keyof LX.AppSetting>) => {
+                if (keys.some(k => hideKeys.includes(k))) handleHide()
+              }
+              global.state_event.on('navActiveIdUpdated', handleNavIdUpdate)
+              global.state_event.on('themeUpdated', handleHide)
+              global.state_event.on('languageChanged', handleHide)
+              global.state_event.on('configUpdated', handleConfigUpdated)
+
+              return () => {
+                global.state_event.off('navActiveIdUpdated', handleNavIdUpdate)
+                global.state_event.off('themeUpdated', handleHide)
+                global.state_event.off('languageChanged', handleHide)
+                global.state_event.off('configUpdated', handleConfigUpdated)
+              }
+            }, [])
+
+            return visible ? component : null
+          }
+          const SongListPage = () => {
+            const [visible, setVisible] = useState(commonState.navActiveId == 'nav_songlist' || commonState.navActiveId == 'nav_top')
+            const component = useMemo(() => <SongList />, [])
+            useEffect(() => {
+              let currentId: CommonState['navActiveId'] = commonState.navActiveId
+              const handleNavIdUpdate = (id: CommonState['navActiveId']) => {
+                currentId = id
+                if (id == 'nav_songlist' || id == 'nav_top') {
+                  requestAnimationFrame(() => {
+                    setVisible(true)
+                  })
+                }
+              }
+              const handleHide = () => {
+                if (currentId != 'nav_setting') return
+                setVisible(false)
+              }
+              const handleConfigUpdated = (keys: Array<keyof LX.AppSetting>) => {
+                if (keys.some(k => hideKeys.includes(k))) handleHide()
+              }
+              global.state_event.on('navActiveIdUpdated', handleNavIdUpdate)
+              global.state_event.on('themeUpdated', handleHide)
+              global.state_event.on('languageChanged', handleHide)
+              global.state_event.on('configUpdated', handleConfigUpdated)
+
+              return () => {
+                global.state_event.off('navActiveIdUpdated', handleNavIdUpdate)
+                global.state_event.off('themeUpdated', handleHide)
+                global.state_event.off('languageChanged', handleHide)
+                global.state_event.on('configUpdated', handleConfigUpdated)
+              }
+            }, [])
+
+            return visible ? component : null
+            // return activeId == 1 || activeId == 0  ? SongList : null
+          }
+          const MylistPage = () => {
+            const [visible, setVisible] = useState(commonState.navActiveId == 'nav_love')
+            const component = useMemo(() => <Mylist />, [])
+            useEffect(() => {
+              let currentId: CommonState['navActiveId'] = commonState.navActiveId
+              const handleNavIdUpdate = (id: CommonState['navActiveId']) => {
+                currentId = id
+                if (id == 'nav_love') {
+                  requestAnimationFrame(() => {
+                    setVisible(true)
+                  })
+                }
+              }
+              const handleHide = () => {
+                if (currentId != 'nav_setting') return
+                setVisible(false)
+              }
+              const handleConfigUpdated = (keys: Array<keyof LX.AppSetting>) => {
+                if (keys.some(k => hideKeys.includes(k))) handleHide()
+              }
+              global.state_event.on('navActiveIdUpdated', handleNavIdUpdate)
+              global.state_event.on('themeUpdated', handleHide)
+              global.state_event.on('languageChanged', handleHide)
+              global.state_event.on('configUpdated', handleConfigUpdated)
+
+              return () => {
+                global.state_event.off('navActiveIdUpdated', handleNavIdUpdate)
+                global.state_event.off('themeUpdated', handleHide)
+                global.state_event.off('languageChanged', handleHide)
+                global.state_event.on('configUpdated', handleConfigUpdated)
+              }
+            }, [])
+
+            return visible ? component : null
+          }
+          const SettingPage = () => {
+            const [visible, setVisible] = useState(commonState.navActiveId == 'nav_setting')
+            const component = useMemo(() => <Setting />, [])
+            useEffect(() => {
+              const handleNavIdUpdate = (id: CommonState['navActiveId']) => {
+                if (id == 'nav_setting') {
+                  requestAnimationFrame(() => {
+                    setVisible(true)
+                  })
+                }
+              }
+              global.state_event.on('navActiveIdUpdated', handleNavIdUpdate)
+
+              return () => {
+                global.state_event.off('navActiveIdUpdated', handleNavIdUpdate)
+              }
+            }, [])
+            return visible ? component : null
+          }
+
+          const viewMap = {
+            nav_search: 0,
+            nav_songlist: 1,
+            // 排行榜已并入歌单页，导航时仍落到歌单页
+            nav_top: 1,
+            nav_love: 2,
+            nav_setting: 3,
+          }
+          const indexMap = [
+            'nav_search',
+            'nav_songlist',
+            'nav_love',
+            'nav_setting',
+          ] as const
+
+          const Main = () => {
+            const pagerViewRef = useRef<ComponentRef<typeof PagerView>>(null)
+            let activeIndexRef = useRef(viewMap[commonState.navActiveId])
+            // const isScrollingRef = useRef(false)
+            // const scrollPositionRef = useRef(-1)
+
+            // const handlePageScroll = useCallback(({ nativeEvent }) => {
+            //   console.log(nativeEvent.offset, activeIndexRef.current)
+            //   // if (activeIndexRef.current == -1) return
+            //   // if (nativeEvent.offset == 0) {
+            //   //   isScrollingRef.current = false
+
+            //   //   const index = nativeEvent.position
+            //   //   if (activeIndexRef.current == index) return
+            //   //   activeIndexRef.current = index
+            //   //   setNavActiveIndex(index)
+            //   // } else if (!isScrollingRef.current) {
+            //   //   isScrollingRef.current = true
+            //   // }
+            // }, [setNavActiveIndex])
+
+            const onPageSelected = useCallback(({ nativeEvent }: PagerViewOnPageSelectedEvent) => {
+              // console.log(nativeEvent)
+              activeIndexRef.current = nativeEvent.position
+              if (activeIndexRef.current != viewMap[commonState.navActiveId]) {
+                setNavActiveId(indexMap[activeIndexRef.current])
+              }
+            }, [])
+
+            const onPageScrollStateChanged = useCallback(({ nativeEvent }: PageScrollStateChangedNativeEvent) => {
+              // console.log(nativeEvent)
+              const idle = nativeEvent.pageScrollState == 'idle'
+              if (global.lx.homePagerIdle != idle) global.lx.homePagerIdle = idle
+              // if (nativeEvent.pageScrollState != 'idle') return
+              // if (scrollPositionRef.current != commonState.navActiveIndex) {
+              //   setNavActiveIndex(scrollPositionRef.current)
+              // }
+              // if (activeIndexRef.current == -1) return
+              // if (nativeEvent.offset == 0) {
+              //   isScrollingRef.current = false
+
+              //   const index = nativeEvent.position
+              //   if (activeIndexRef.current == index) return
+              //   activeIndexRef.current = index
+              //   setNavActiveIndex(index)
+              // } else if (!isScrollingRef.current) {
+              //   isScrollingRef.current = true
+              // }
+            }, [])
+
+            useEffect(() => {
+              const handleUpdate = (id: CommonState['navActiveId']) => {
+                const index = viewMap[id]
+                if (activeIndexRef.current == index) return
+                activeIndexRef.current = index
+                pagerViewRef.current?.setPageWithoutAnimation(index)
+              }
+              const handleConfigUpdate = (keys: Array<keyof LX.AppSetting>, setting: Partial<LX.AppSetting>) => {
+                if (!keys.includes('common.homePageScroll')) return
+                pagerViewRef.current?.setScrollEnabled(setting['common.homePageScroll']!)
+              }
+              // window.requestAnimationFrame(() => pagerViewRef.current && pagerViewRef.current.setPage(activeIndexRef.current))
+              global.state_event.on('navActiveIdUpdated', handleUpdate)
+              global.state_event.on('configUpdated', handleConfigUpdate)
+              return () => {
+                global.state_event.off('navActiveIdUpdated', handleUpdate)
+                global.state_event.off('configUpdated', handleConfigUpdate)
+              }
+            }, [])
+
+
+            const component = useMemo(() => (
+              <PagerView ref={pagerViewRef}
+                initialPage={activeIndexRef.current}
+                // onPageScroll={handlePageScroll}
+                offscreenPageLimit={1}
+                onPageSelected={onPageSelected}
+                onPageScrollStateChanged={onPageScrollStateChanged}
+                scrollEnabled={settingState.setting['common.homePageScroll']}
+                style={styles.pagerView}
+              >
+                <View collapsable={false} key="nav_search" style={styles.pageStyle}>
+                  <SearchPage />
+                </View>
+                <View collapsable={false} key="nav_songlist" style={styles.pageStyle}>
+                  <SongListPage />
+                </View>
+                <View collapsable={false} key="nav_love" style={styles.pageStyle}>
+                  <MylistPage />
+                </View>
+                <View collapsable={false} key="nav_setting" style={styles.pageStyle}>
+                  <SettingPage />
+                </View>
+                {/* <View collapsable={false} key="nav_search" style={styles.pageStyle}>
+                  <Search />
+                </View>
+                <View collapsable={false} key="nav_songlist" style={styles.pageStyle}>
+                  <SongList />
+                </View>
+                <View collapsable={false} key="nav_top" style={styles.pageStyle}>
+                  <Leaderboard />
+                </View>
+                <View collapsable={false} key="nav_love" style={styles.pageStyle}>
+                  <Mylist />
+                </View>
+                <View collapsable={false} key="nav_setting" style={styles.pageStyle}>
+                  <Setting />
+                </View> */}
+              </PagerView>
+            ), [onPageScrollStateChanged, onPageSelected])
+
+            return component
+          }
+
+          const styles = createStyle({
+            pagerView: {
+              flex: 1,
+              overflow: 'hidden',
+            },
+            pageStyle: {
+              // alignItems: 'center',
+              // padding: 20,
+            },
+          })
+
+
+          export default Main
+          TSX_EOF
+          cat > "src/screens/Home/Views/Setting/Vertical/SettingTabs.tsx" <<'TSX_EOF'
+          import { memo } from 'react'
+
+          // 设置页顶部横排平铺导航已移除，所有分类改为纵向连续滚动展示
+          export default memo(() => null)
+          TSX_EOF
+          echo "nav merged: bottom tabs merged into songlist, leaderboard moved into songlist header, setting tabs hidden"
       - name: Push integration branch
         continue-on-error: true
         run: |
